@@ -60,7 +60,7 @@ export const T = {
       h: 'What if a big earthquake hits?', lead: 'Choose where it starts and how strong it is. Colours show the likely shaking band.',
       epi: 'Epicentre', mag: 'Magnitude', strike: 'Fault direction (°)', run: 'Show shaking', replay: 'Replay',
       result: 'Shaking by district', district: 'District', band: 'Likely shaking (intensity)', tap: 'Tap the map to move the epicentre.',
-      legend: 'Shaking intensity (Modified Mercalli)', mmi: { 2: 'Weak', 4: 'Light', 5: 'Moderate', 6: 'Strong', 7: 'Very strong', 8: 'Severe', 9: 'Violent', 10: 'Extreme' },
+      legend: 'Shaking intensity (Modified Mercalli)', swave: 'S-wave', mmi: { 2: 'Weak', 4: 'Light', 5: 'Moderate', 6: 'Strong', 7: 'Very strong', 8: 'Severe', 9: 'Violent', 10: 'Extreme' },
     },
     rp: {
       report: 'Scenario report', kGlof: 'What-if scenario · Glacial lake outburst flood', kQuake: 'What-if scenario · Earthquake', kData: 'Latest official readings',
@@ -77,7 +77,7 @@ export const T = {
     },
     share: 'Share link', copied: 'Link copied',
     print: 'Print result', printed: 'Printed', assumptions: 'Assumptions', method: 'Method',
-    km: 'km', hr: 'h', near: 'near',
+    km: 'km', hr: 'h', sec: 's', near: 'near',
     about: 'About this site',
   },
   ne: {
@@ -140,7 +140,7 @@ export const T = {
       h: 'ठूलो भूकम्प गए के हुन्छ?', lead: 'केन्द्र र शक्ति छान्नुहोस्। रङले सम्भावित कम्पनको दायरा देखाउँछ।',
       epi: 'केन्द्रबिन्दु', mag: 'म्याग्निच्युड', strike: 'फल्टको दिशा (°)', run: 'कम्पन देखाउनुहोस्', replay: 'फेरि हेर्नुहोस्',
       result: 'जिल्लाअनुसार कम्पन', district: 'जिल्ला', band: 'सम्भावित कम्पन (तीव्रता)', tap: 'केन्द्रबिन्दु सार्न नक्सामा थिच्नुहोस्।',
-      legend: 'कम्पनको तीव्रता (परिमार्जित मर्काली)', mmi: { 2: 'कमजोर', 4: 'हल्का', 5: 'मध्यम', 6: 'बलियो', 7: 'धेरै बलियो', 8: 'गम्भीर', 9: 'प्रचण्ड', 10: 'अत्यन्त' },
+      legend: 'कम्पनको तीव्रता (परिमार्जित मर्काली)', swave: 'एस-तरङ्ग', mmi: { 2: 'कमजोर', 4: 'हल्का', 5: 'मध्यम', 6: 'बलियो', 7: 'धेरै बलियो', 8: 'गम्भीर', 9: 'प्रचण्ड', 10: 'अत्यन्त' },
     },
     rp: {
       report: 'परिदृश्य प्रतिवेदन', kGlof: 'के भयो भने? परिदृश्य · हिमताल विस्फोट बाढी', kQuake: 'के भयो भने? परिदृश्य · भूकम्प', kData: 'पछिल्लो आधिकारिक तथ्यांक',
@@ -157,7 +157,7 @@ export const T = {
     },
     share: 'लिङ्क सेयर गर्नुहोस्', copied: 'लिङ्क कपी भयो',
     print: 'नतिजा प्रिन्ट गर्नुहोस्', printed: 'प्रिन्ट गरिएको', assumptions: 'मान्यताहरू', method: 'विधि',
-    km: 'कि.मि.', hr: 'घण्टा', near: 'नजिक',
+    km: 'कि.मि.', hr: 'घण्टा', sec: 'से.', near: 'नजिक',
     about: 'यस साइटको बारेमा',
   },
 };

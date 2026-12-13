@@ -4,7 +4,7 @@ import { map } from './map.js';
 import { MMI_COLORS } from './colors.js';
 import { state, dataReady, mapReady, showChips, LAYER_COLOR, LAKE_RANK_COLOR, SCENARIO } from './main.js';
 import { PROVINCES } from './districts.js';
-import { VIEW, ROUTE, D8, BOX } from './grid.js';
+import { ROUTE, D8, BOX } from './grid.js';
 import { makeRouteLoader } from './route-tiles.js';
 import * as js from './scenario.js';
 import { fetchPNG } from './png.js';
@@ -63,6 +63,8 @@ function legend() {
   L.innerHTML = `<span>${t('quake.legend')}</span><div class="bar">${[3, 4, 5, 6, 7, 8, 9, 10].map((m) => `<i style="background:${MMI_COLORS[m]}"></i>`).join('')}</div><div class="ticks"><span>III</span><span>V</span><span>VII</span><span>X</span></div>`;
   L.hidden = false;
 }
+const hudEl = () => document.getElementById('hud');
+const hideHud = () => { const h = hudEl(); if (h) { h.hidden = true; h.className = 'hud'; h.innerHTML = ''; } };
 // ---------- print report ----------
 // What the printer gets is a report sheet, not the screen: masthead, a plain "not a warning" box,
 // the key numbers, a north-up map drawn for paper (with names, scale and legend), then the details.
@@ -413,7 +415,7 @@ const glofView = {
     if (G.t >= end) { G.playing = false; syncPlay(); }
     return true;
   },
-  leave() { if (G) G.playing = false; map.hideMarker(); map.hideFronts(); },
+  leave() { if (G) G.playing = false; hideHud(); map.hideMarker(); map.hideFronts(); },
 };
 // where each front is at time G.t: last path point the earliest / latest arrival has reached
 function frontAt(k) {
@@ -447,11 +449,34 @@ function placesAlong(res) {
   out.push({ p: { en: 'Nepal border', ne: 'नेपालको सिमाना', t: 'end' }, q: res.at(-1) });
   return out.sort((a, b) => a.q.km - b.q.km);
 }
-function syncTime() { const o = document.getElementById('tout'), s = document.getElementById('tslider'); if (o) o.textContent = fmtH(G.t); if (s) { s.value = G.t; fill(s); } }
-function syncPlay() { const b = document.getElementById('play'); if (b) b.textContent = G.playing ? t('glof.pause') : t('glof.play'); }
+function toggleGlofPlay() {
+  if (!G?.res) return;
+  const end = G.res.at(-1).arrivalH[1];
+  if (G.playing) { G.playing = false; syncPlay(); return; }
+  mapIntoView().then(() => { if (G.t >= end) G.t = 0; G.playing = true; G.last = 0; syncPlay(); });
+}
+function syncHudGlof() {
+  const h = hudEl(); if (!h || !G?.res) return;
+  if (!h.querySelector('.hud-play')) {
+    h.className = 'hud';
+    h.innerHTML = `<button type="button" class="hud-play"></button><span class="hud-t"></span><span class="hud-loc"></span>`;
+    h.querySelector('.hud-play').onclick = toggleGlofPlay;
+  }
+  h.hidden = false;
+  h.querySelector('.hud-play').textContent = G.playing ? t('glof.pause') : t('glof.play');
+  h.querySelector('.hud-t').textContent = fmtH(G.t);
+  const rows = G.rows || [];
+  let hit = null;
+  for (const r of rows) if (G.t >= r.q.arrivalH[0]) hit = r;
+  h.querySelector('.hud-loc').textContent = hit ? `→ ${name(hit.p)}` : '';
+  const trs = document.querySelectorAll('#out tbody tr');
+  trs.forEach((tr, i) => { const r = rows[i]; tr.classList.toggle('hit', !!r && G.t > 0 && G.t >= r.q.arrivalH[0] && G.t <= r.q.arrivalH[1]); });
+}
+function syncTime() { const o = document.getElementById('tout'), s = document.getElementById('tslider'); if (o) o.textContent = fmtH(G.t); if (s) { s.value = G.t; fill(s); } syncHudGlof(); }
+function syncPlay() { const b = document.getElementById('play'); if (b) b.textContent = G.playing ? t('glof.pause') : t('glof.play'); syncHudGlof(); }
 function showResult(el) {
   const res = G.res, out = el.querySelector('#out'), end = res.at(-1).arrivalH[1], A = js.ASSUMPTIONS.glof;
-  const rows = placesAlong(res);
+  const rows = (G.rows = placesAlong(res));
   const last = res.at(-1), fmtQ = (q) => `${num(Math.round(q[0] / 10) * 10)}–${num(Math.round(q[1] / 10) * 10)}`, units = lang === 'ne' ? 'घन मि./से.' : 'm³/s';
   out.innerHTML = `${report({ kicker: t('rp.kGlof'), title: esc(tf('rp.tGlof', name(G.lake))),
     sub: `${t('lake.rank')} ${t('lake.rank' + G.lake.rank)} · ${t('lake.basin')} ${lang === 'ne' ? G.lake.basin[1] : G.lake.basin[0]} · ${num(G.lake.ll[1], 3)}°N ${num(G.lake.ll[0], 3)}°E`,
@@ -475,10 +500,7 @@ function showResult(el) {
   wireShare(out);
   // print the whole flooded path (not the moment the timeline is at), then put the timeline back
   out.querySelector('#pr').onclick = () => doPrint(boundsOf(res.map((q) => q.ll)), () => { map.setPathTime(-1); map.hideFronts(); }, () => { map.setPathTime(G.t); syncFronts(); });
-  out.querySelector('#play').onclick = async () => {
-    if (G.playing) { G.playing = false; syncPlay(); return; }
-    await mapIntoView(); if (G.t >= end) G.t = 0; G.playing = true; G.last = 0; syncPlay();
-  };
+  out.querySelector('#play').onclick = toggleGlofPlay;
   out.querySelector('#tslider').oninput = (e) => { G.t = +e.target.value; G.playing = false; syncPlay(); map.setPathTime(G.t); syncTime(); syncFronts(); };
   syncPlay(); syncTime();
 }
@@ -512,7 +534,7 @@ const quakeView = {
     el.querySelector('#go').onclick = () => mapIntoView().then(() => update(true));
     legend();
     mapReady.then(() => live() && map.flyTo(...Q.ll, 420));
-    await Promise.all([engine(), dataReady]); if (!live()) return;
+    await dataReady; if (!live()) return;
     // a shared epicentre on a place: show its name (places load with the data)
     if (!Q.label) Q.label = state.places.find((p) => Math.abs(p.ll[0] - Q.ll[0]) < 5e-4 && Math.abs(p.ll[1] - Q.ll[1]) < 5e-4) || null;
     update(true);
@@ -522,24 +544,29 @@ const quakeView = {
   onFrame(now) {
     if (!Q?.animating) return false;
     Q.r = Math.min(800, Q.r + (now - (Q.last || now)) * 0.2); Q.last = now; // 200 km/s on screen (real S-waves ≈ 3.5 km/s)
-    map.setShakeRadius(Q.r); if (Q.r >= 800) Q.animating = false;
+    map.setShakeRadius(Q.r); syncHudQuake(); if (Q.r >= 800) Q.animating = false;
     return true;
   },
-  leave() { if (Q) Q.animating = false; map.clearShaking(); map.hideMarker(); },
+  leave() { if (Q) Q.animating = false; hideHud(); map.clearShaking(); map.hideMarker(); },
 };
+function syncHudQuake() {
+  const h = hudEl(); if (!h) return;
+  if (!Q || REDUCED || Q.r <= 0 || Q.r >= 790) { h.hidden = true; return; }
+  h.className = 'hud'; h.hidden = false;
+  h.innerHTML = `<span class="hud-t">${t('quake.swave')} ~${num(Math.round(Q.r / 3.5))} ${t('sec')}</span><span class="hud-loc">${num(Math.round(Q.r))} ${t('km')}</span>`;
+}
 let pending = false;
-async function update(animate) {
-  const w = await engine();
+function update(animate) {
   if (pending) return; pending = true;
   requestAnimationFrame(() => {
     pending = false;
-    const q = { M: Q.M, ll: Q.ll, strike: Q.strike }, grid = w ? w.shakingGrid(q, VIEW) : js.shakingGrid(q, VIEW);
     const half = js.ruptureKm(Q.M) / 2, th = (Q.strike * Math.PI) / 180, kx = 111.32 * Math.cos((Q.ll[1] * Math.PI) / 180);
     const a = [Q.ll[0] - (Math.sin(th) * half) / kx, Q.ll[1] - (Math.cos(th) * half) / 111.32], b = [Q.ll[0] + (Math.sin(th) * half) / kx, Q.ll[1] + (Math.cos(th) * half) / 111.32];
     renderQuakeTable();
     mapReady.then(() => {
-      map.setShaking(grid, a, b); map.setMarker(Q.ll, SCENARIO.ink);
+      map.setShaking(Q.M, a, b); map.setMarker(Q.ll, SCENARIO.ink);
       if (animate) { Q.r = 0; Q.last = 0; Q.animating = true; } else map.setShakeRadius((Q.r = 800));
+      syncHudQuake();
     });
     performance.mark('quake-shaking');
   });
