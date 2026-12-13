@@ -7,6 +7,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { BOX, VIEW, kmPerDegLon, KM_PER_DEG_LAT } from './grid.js';
 import { fetchPNG } from './png.js';
 import { MMI_COLORS } from './colors.js';
+import { ribbonGeometry, ribbonPoint } from './ribbon.js';
 
 const C = { lon: (BOX.w + BOX.e) / 2, lat: (BOX.s + BOX.n) / 2 };
 const KX = kmPerDegLon(C.lat), EXAG = 2.5;
@@ -23,9 +24,13 @@ let inset = 0, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene,
 const layers = {};
 // shared by terrain, slab sides, points: rise = intro animation (0 → 1), fog follows camera distance
 const common = { rise: { value: REDUCED ? 1 : 0 }, fogNear: { value: 900 }, fogFar: { value: 2600 }, fogColor: { value: new THREE.Color(MIST) } };
+const motion = {
+  uTime: { value: 0 }, uPrint: { value: 0 }, uBlend: { value: 0 },
+  uCamDist: { value: 1 }, uHeight: { value: 1 }, uFloodH: { value: -1 }, uRevealKm: { value: 0 },
+};
 const uni = {
   ...common,
-  map: { value: null }, overlay: { value: null }, overlayOn: { value: 0 },
+  map: { value: null }, overlayOn: { value: 0 }, mag: { value: 7.8 },
   pal: { value: MMI_COLORS.map((c) => new THREE.Color(c)) },
   rupA: { value: new THREE.Vector2() }, rupB: { value: new THREE.Vector2() }, radius: { value: 0 },
   // up to two close-up blocks (x0, z0, x1, z1) and how far each has replaced the overview (0..1, dithered dissolve)
@@ -45,22 +50,52 @@ export function heightAt(lon, lat) {
 // contour(): fwidth is 0 on flat triangles and smoothstep(0, 0, x) is undefined, hence max(…, 1e-4).
 // While the shaking wave travels, a small ripple lifts the relief at the wavefront.
 const FOG = `uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; varying float vDepth;`;
-const vert = `uniform float rise; uniform sampler2D overlay; uniform float overlayOn; uniform vec2 rupA; uniform vec2 rupB; uniform float radius;
-varying vec2 vUv; varying vec2 vXZ; varying float vElev; varying float vDepth;
-float rupDist(vec2 p){ vec2 ab = rupB - rupA; float t = clamp(dot(p - rupA, ab) / max(dot(ab,ab), 1e-6), 0., 1.); return length(p - (rupA + t*ab)); }
+const seismic = `
+uniform float overlayOn, mag, radius; uniform vec2 rupA, rupB;
+varying vec2 vUv, vXZ; varying float vElev;
+vec2 radialOffset(vec2 point){
+  vec2 segment = rupB - rupA;
+  float fraction = clamp(dot(point - rupA, segment) / max(dot(segment, segment), 1e-6), 0., 1.);
+  return point - rupA - fraction * segment;
+}
+// Atkinson & Wald (2007), California coefficients — exact analytical match to src/scenario.js
+float mmiAt(float m, float d){
+  float r = sqrt(d * d + 196.), lr = log(r) * .4342944819, b = max(0., lr - 1.6989700043), dm = m - 6.;
+  return clamp(12.27 + 2.27 * dm + .1304 * dm * dm - 1.3 * lr - .000707 * r + 1.95 * b - .577 * m * lr, 1., 10.);
+}
+float envelope(){ return smoothstep(0., 5., radius) * (1. - smoothstep(720.,790.,radius)); }
+vec2 packet(float distanceKm, float intensity){
+  float offset = distanceKm - radius, precursor = distanceKm - radius * 1.72;
+  float strength = smoothstep(3.8, 8.5, intensity) * envelope();
+  vec2 wave = vec2(0.);
+  if (offset > -80. && offset < 15.) {
+    float width = offset < 0. ? 26. : 5.;
+    float damping = exp(-offset * offset / (width * width)) * strength * 2.45;
+    float crest = cos(.42 * offset);
+    wave = damping * vec2(crest, -.42 * sin(.42 * offset) - 2. * offset * crest / (width * width));
+  }
+  if (abs(precursor) < 16.) {
+    float damping = exp(-precursor * precursor / 32.) * strength * .38;
+    wave += damping * vec2(sin(.86 * precursor), .86 * cos(.86 * precursor) - precursor / 16. * sin(.86 * precursor));
+  }
+  return wave;
+}`;
+const vert = `${seismic}
+uniform float rise; varying float vDepth;
 void main(){
   vUv = uv; vXZ = position.xz; vElev = position.y / ${EXAG.toFixed(1)} * 1000.;
   vec3 p = position; p.y *= rise;
-  if (overlayOn > .5 && radius > 1. && radius < 790.) {
-    float d = rupDist(p.xz), m = texture(overlay, uv).r * 10.;
-    float env = exp(-pow((d - radius) / 16., 2.)) * clamp((m - 4.) / 5., 0., 1.);
-    p.y += env * 2.2 * sin((d - radius) * .45);
+  if (overlayOn > .5 && radius > 0. && radius < 790.) {
+    float distanceKm = length(radialOffset(p.xz));
+    if (abs(distanceKm - radius) < 80. || abs(distanceKm - 1.72 * radius) < 16.) {
+      p.y += packet(distanceKm, mmiAt(mag, distanceKm)).x;
+    }
   }
   vec4 mv = modelViewMatrix * vec4(p, 1.); vDepth = -mv.z; gl_Position = projectionMatrix * mv;
 }`;
-const frag = `uniform sampler2D map; uniform sampler2D overlay; uniform float overlayOn; uniform vec2 rupA; uniform vec2 rupB; uniform float radius; uniform vec4 rectA; uniform float fA; uniform vec4 rectB; uniform float fB;
+const frag = `${seismic}
+uniform sampler2D map; uniform vec4 rectA; uniform float fA; uniform vec4 rectB; uniform float fB;
 ${FOG}
-varying vec2 vUv; varying vec2 vXZ; varying float vElev;
 uniform vec3 pal[11];
 vec3 mmiColor(float m){ int i = int(clamp(floor(m), 1., 9.)); return mix(pal[i], pal[i + 1], clamp(m - float(i), 0., 1.)); }
 float contour(float v, float step){ float f = v / step, w = max(fwidth(f), 1e-4); return w > .45 ? 0. : (1. - smoothstep(0., w * 1.4, abs(fract(f - .5) - .5))) * (1. - smoothstep(.2, .45, w)); }
@@ -71,16 +106,30 @@ void main(){
   if (ign < hid) discard;
   vec3 base = texture2D(map, vUv).rgb;
   vec3 ink = vec3(.106,.165,.196);
-  base = mix(base, ink, contour(vElev, 250.) * .09 + contour(vElev, 1000.) * .2);
   if (overlayOn > 0.5) {
-    vec2 ab = rupB - rupA; float t = clamp(dot(vXZ - rupA, ab) / max(dot(ab,ab), 1e-6), 0., 1.);
-    float d = length(vXZ - (rupA + t*ab));
-    float m = texture2D(overlay, vUv).r * 10.;
-    float shown = 1. - smoothstep(radius - 12., radius, d);
-    float ring = (1. - smoothstep(0., 3., abs(d - radius))) * step(1., radius) * step(radius, 790.);
-    base = mix(base, base * mix(vec3(1.), mmiColor(m), .75), shown * smoothstep(4.5, 6., m) * .9);
-    base = mix(base, ink, ring * .55);
+    vec2 radial = radialOffset(vXZ);
+    float distanceKm = length(radial);
+    float offset = distanceKm - radius;
+    float shown = mix(1. - smoothstep(-8., .0, offset), 1., smoothstep(720., 790., radius));
+    float pressure = distanceKm - radius * 1.72;
+    float pixel = max(.45, fwidth(distanceKm));
+    bool travelling = radius > 0. && radius < 790. && (abs(offset) < 80. || abs(pressure) < 16.);
+    float m = shown > 0. || travelling ? mmiAt(mag, distanceKm) : 0.;
+    if (m > 4.5 && shown > 0.) base = mix(base, base * mix(vec3(1.), mmiColor(m), .75), shown * smoothstep(4.5, 6., m) * .9);
+    if (travelling) {
+      float fade = envelope();
+      float slope = packet(distanceKm, m).y;
+      float sun = -slope * dot(radial / max(distanceKm, .001), normalize(vec2(-.5,-.6)));
+      base = mix(base, vec3(1.,.96,.81), .43 * max(sun, 0.)) * (1. + .37 * min(sun, 0.));
+      float edge = max(.85, pixel * 1.15);
+      base = mix(base, ink, fade * .56 * (1. - smoothstep(0., edge * 1.8, abs(pressure - edge))));
+      base = mix(base, vec3(.82,.96,1.), fade * .94 * (1. - smoothstep(0., edge, abs(pressure))));
+      base = mix(base, ink, fade * .7 * (1. - smoothstep(.1, edge * 2.4, abs(offset - edge))));
+      base = mix(base, vec3(1.,.55,.09), fade * .61 * (1. - smoothstep(0., 6. + edge, abs(offset + 2.))));
+      base = mix(base, vec3(1.,.974,.79), fade * .96 * (1. - smoothstep(.1, edge * 1.8, abs(offset + .35))));
+    }
   }
+  base = mix(base, ink, contour(vElev, 250.) * .09 + contour(vElev, 1000.) * .2);
   gl_FragColor = vec4(mix(base, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.);
 }`;
 // Cut sides of the slab: silt with faint strata, darker toward the base.
@@ -118,8 +167,6 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   for (let k = 0; k < heights.length; k++) heights[k] = (h.data[h.ch * k] / 2.68) ** 2; // see bake-terrain.js step 3
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   uni.map.value = tex;
-  const ov = new THREE.DataTexture(new Uint8Array(VIEW.nx * VIEW.ny), VIEW.nx, VIEW.ny, THREE.RedFormat);
-  ov.flipY = false; ov.magFilter = ov.minFilter = THREE.LinearFilter; ov.needsUpdate = true; uni.overlay.value = ov;
 
   const { nx, ny } = VIEW, pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -135,7 +182,7 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   scene.add(terrain);
   buildSlab(pos);
   pickHandlers(renderer.domElement);
-  loop();
+  loop(performance.now());
   intro();
   // swap in the sharp texture once the page is idle (not on Data Saver)
   if (!navigator.connection?.saveData) (window.requestIdleCallback || setTimeout)(() => new THREE.TextureLoader().loadAsync('terrain/texture.jpg').then((hi) => {
@@ -322,22 +369,33 @@ function adapt(now, rendered) {
 
 function loop(now) {
   requestAnimationFrame(loop);
+  if (document.hidden || hidden) { loop.last = 0; return; }
   if (anim) { const p = Math.min(1, (now - anim.t0) / anim.ms); anim.step(p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2); if (p >= 1) { anim = null; scheduleDetail(); } dirty = true; }
-  if (onFrame && onFrame(now)) dirty = true;
-  if (detail.layers.length && stepDetail(Math.min(50, now - (loop.last || now)))) dirty = true;
+  const delta = Math.min(100, now - (loop.last || now)) || 0;
+  inPlayback = true;
+  const playing = onFrame?.(now);
+  inPlayback = false;
+  if (playing && !REDUCED && !trace && !pathObj) dirty = true;
+  const traceLive = !!(trace && now < traceActiveUntil);
+  if (!REDUCED && (traceLive || (playing && pathObj && motion.uFloodH.value >= 0))) {
+    motion.uTime.value += delta / 1000;
+    waterDirty = true;
+  }
+  if (detail.layers.length && stepDetail(Math.min(50, delta))) dirty = true;
   loop.last = now;
   const moved = controls.update();
-  adapt(now, dirty || moved);
-  if ((dirty || moved) && !hidden) {
+  adapt(now, dirty || moved || waterDirty);
+  if (dirty || moved || waterDirty) {
     const dist = camera.position.distanceTo(controls.target);
     common.fogNear.value = scene.fog.near = dist * 1.1; common.fogFar.value = scene.fog.far = dist * 2.9;
     const risen = common.rise.value > 0.999;
     for (const o of netObjs) o.visible = risen && !!layers.network?.visible && dist < o.userData.maxDist && o.userData.minKm2 >= netMinKm2; // rivers appear once the relief has risen
-    renderer.render(scene, camera); dirty = false;
+    if (marker) marker.scale.setScalar(Math.max(0.35, dist / 260));
+    sizeOverlays(dist, cssH);
+    renderMap(!anim && !moved && !REDUCED && (traceLive || (pathObj && motion.uFloodH.value >= 0)));
+    dirty = waterDirty = false;
     drawLabels(dist);
     if (terrain && !firstFrame) { firstFrame = true; performance.mark('map-ready'); }
-    const sc = Math.max(0.35, dist / 260); // pins and fronts keep roughly the same size on screen
-    if (marker) marker.scale.setScalar(sc); if (fronts) fronts.forEach((f) => f.scale.setScalar(sc));
     // scale bar / north arrow: only when they change, and without reading layout (cssH is cached in resize)
     const kmPerPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / cssH, az = controls.getAzimuthalAngle();
     if (onView && (Math.abs(kmPerPx / lastView[0] - 1) > 0.01 || Math.abs(az - lastView[1]) > 0.005)) { lastView = [kmPerPx, az]; onView({ kmPerPx, azimuth: az }); }
@@ -363,7 +421,7 @@ export function flyTo(lon, lat, dist = 120, ms = 1400) {
 // distance that fits the whole country in the current view
 export function overview(ms = 1400) {
   const visAspect = (host.clientWidth - inset) / (host.clientHeight || 1); // fit to the visible part, not under the sheet
-  const W = (BOX.e - BOX.w) * KX * 0.98, hf = Math.atan(Math.tan(((camera.fov / 2) * Math.PI) / 180) * visAspect);
+  const W = (BOX.e - BOX.w) * KX * (visAspect < 1 ? 0.98 : 1.08), hf = Math.atan(Math.tan(((camera.fov / 2) * Math.PI) / 180) * visAspect);
   flyTo(C.lon, C.lat - 0.2, Math.min(1250, Math.max(380, (W / 2 / Math.tan(hf)) * (visAspect < 1 ? 0.56 : 1))), ms);
 }
 
@@ -409,23 +467,194 @@ export function setRiverNetwork(polys) {
   dirty = true;
 }
 
-// ---- traced river: thick line on a white halo, revealed downstream (setTraceProgress 0..1) ----
-let trace = null;
+const waterScene = new THREE.Scene();
+let inPlayback = false, waterDirty = false, backdrop = null;
+
+function renderMap(cache) {
+  if (!cache && backdrop) {
+    backdrop.material.uniforms.frame.value.dispose();
+    removeOverlay(backdrop); backdrop = null;
+  }
+  if (!cache || dirty || !backdrop) {
+    renderer.render(scene, camera);
+    if (cache) {
+      const { width, height } = renderer.domElement;
+      if (!backdrop) {
+        backdrop = overlayMesh(new THREE.PlaneGeometry(2, 2), 0,
+          'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+          'uniform sampler2D frame; varying vec2 vUv; void main(){ gl_FragColor = texture2D(frame, vUv); }',
+          {}, { frame: { value: new THREE.FramebufferTexture(width, height) } });
+        backdrop.material.transparent = false;
+      }
+      const frame = backdrop.material.uniforms.frame;
+      if (frame.value.image.width !== width || frame.value.image.height !== height) {
+        frame.value.dispose(); frame.value = new THREE.FramebufferTexture(width, height);
+      }
+      renderer.copyFramebufferToTexture(frame.value);
+      backdrop.visible = false;
+    }
+  } else backdrop.visible = true;
+  if (!trace && !pathObj) return;
+  renderer.autoClear = false;
+  try { renderer.render(waterScene, camera); }
+  finally { renderer.autoClear = true; }
+}
+
+const ribbonVert = `
+uniform float uCamDist, uHeight, uBlend, uPrint, uFloodH;
+attribute vec3 filtered, arrival;
+attribute vec4 banks, channel;
+varying vec4 vChannel;
+varying vec2 vArr, vBank;
+void main(){
+  vChannel = channel;
+  vArr = arrival.xy;
+  vec3 centre = mix(position, filtered, uBlend);
+  vec2 bank = mix(banks.xy, banks.zw, uBlend);
+  float width = 4.5;
+  #ifdef FLOOD
+    width = uFloodH < 0. || uPrint > .5 ? 4.5 : 4.1 + 3.9 * arrival.z;
+  #endif
+  #ifdef ROUTE
+    width = 1.35;
+  #endif
+  #ifdef FAULT
+    centre = position;
+    bank = banks.xy;
+    width = 2.45;
+  #endif
+  #ifdef CORE
+    width -= 1.45;
+  #endif
+  vBank = bank / max(.001, length(bank));
+  vec4 view = modelViewMatrix * vec4(centre, 1.);
+  vec2 along = (modelViewMatrix * vec4(vBank.y, 0., -vBank.x, 0.)).xy;
+  vec2 across = vec2(along.y, -along.x) / max(.001, length(along));
+  float pixel = 2. * mix(uCamDist, -view.z, .8) / (projectionMatrix[1][1] * uHeight);
+  view.xy += across * channel.x * width * pixel * clamp(length(bank), 1., 2.2);
+  gl_Position = projectionMatrix * view;
+}`;
+
+const scenarioInk = `
+const vec3 ink = vec3(27.,42.,50.) / 255.;
+const vec3 gold = vec3(255.,214.,10.) / 255.;
+const vec3 foam = vec3(1.,.992,.91);
+uniform float uTime, uPrint, uFloodH, uRevealKm;`;
+
+const waterFrag = `${scenarioInk}
+varying vec4 vChannel;
+varying vec2 vArr, vBank;
+void main(){
+  float across = vChannel.x, km = vChannel.y;
+  float pixel = max(.001, fwidth(km));
+  float coverage = 1.;
+  bool paper = uPrint > .5;
+  #ifdef TRACE
+    if (!paper) coverage = smoothstep(-.5 * pixel, .5 * pixel, uRevealKm - km);
+  #else
+    paper = paper || uFloodH < 0.;
+    vec2 spread = max(fwidth(vArr), vec2(.0001));
+    vec2 age = (uFloodH - vArr) / spread;
+    if (!paper) coverage = smoothstep(-.5, .5, age.x);
+    #ifdef ROUTE
+      float dash = abs(fract(km / 8.) - .5);
+      float edge = min(.24, pixel / 16.);
+      gl_FragColor = vec4(ink, .86 * (1. - coverage) * (1. - smoothstep(.29 - edge, .29 + edge, dash)));
+      return;
+    #endif
+  #endif
+  if (coverage <= .0) discard;
+  #ifndef CORE
+    gl_FragColor = vec4(ink, coverage);
+  #else
+    if (paper) { gl_FragColor = vec4(gold, coverage); return; }
+    float flow = vChannel.z - 10. * uTime;
+    float turn = sin(flow * .81 + across * 3.2);
+    float braid = sin(9. * across + turn + sin(flow * .5));
+    float wake = cos(flow * 1.6 + 4. * across + braid);
+    float crest = cos(flow * .59 + abs(across) * 1.7);
+    float filament = smoothstep(.55, 1., braid) * (.55 + .45 * wake) * (1. + .3 * vChannel.w);
+    vec2 bank = vBank / max(length(vBank), .01);
+    vec2 ripple = bank * (across * .55 + .27 * braid) + vec2(bank.y, -bank.x) * (.28 * wake + .34 * crest);
+    vec3 normal = normalize(vec3(ripple.x, 1., ripple.y));
+    vec3 sun = normalize(vec3(-.5,.62,-.6));
+    float glint = pow(max(0., dot(normal, normalize(sun + vec3(0.,1.,0.)))), 28.);
+    vec3 color = mix(vec3(242.,168.,0.) / 255., gold, .86 - .58 * across * across + .12 * turn);
+    color = mix(color, foam, min(.94, .64 * glint + .57 * filament + .28 * smoothstep(.88, 1., crest)));
+    #ifdef FLOOD
+      float uncertain = 1. - smoothstep(-.6, .6, age.y);
+      float chevron = smoothstep(.65, .98, crest);
+      color = mix(color, mix(vec3(1.,.941,.651), foam, chevron), uncertain);
+      float bore = max(1. - smoothstep(0., 7., abs(age.x)), .83 * (1. - smoothstep(0., 5., abs(age.y))));
+      color = mix(color, foam, bore * (.85 + .15 * wake));
+      coverage *= 1. - .12 * uncertain * (1. - max(chevron, bore));
+    #endif
+    gl_FragColor = vec4(color, coverage);
+  #endif
+}`;
+
+function overlayMesh(geometry, order, vertexShader, fragmentShader, defines, uniforms = motion, parent = waterScene) {
+  const material = new THREE.ShaderMaterial({ vertexShader, fragmentShader, defines, uniforms,
+    transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false; mesh.renderOrder = order;
+  parent.add(mesh);
+  return mesh;
+}
+
+function removeOverlay(...meshes) {
+  for (const mesh of meshes) { mesh.removeFromParent(); mesh.material.dispose(); }
+  meshes[0].geometry.dispose();
+}
+
+function waterRibbon(geometry, flood) {
+  const order = flood ? 4 : 6, defines = flood ? { FLOOD: 1 } : { TRACE: 1 };
+  const meshes = [overlayMesh(geometry, order, ribbonVert, waterFrag, defines),
+    overlayMesh(geometry, order, ribbonVert, waterFrag, { ...defines, CORE: 1 })];
+  if (flood) meshes.push(overlayMesh(geometry, 3, ribbonVert, waterFrag, { ROUTE: 1 }));
+  return meshes;
+}
+
+function channelPoint(ll) {
+  const [east, south] = toXZ(...ll);
+  return { x: east, y: heightAt(...ll) + 0.6, z: south };
+}
+
+function sizeOverlays(dist, height) {
+  motion.uCamDist.value = dist; motion.uHeight.value = height;
+  motion.uBlend.value = .88 * THREE.MathUtils.smoothstep(dist / height, 0.08, 0.42);
+  if (trace) ribbonPoint(trace[0].geometry, motion.uRevealKm.value, motion.uBlend.value, droplet.position);
+  if (pathObj && fronts && motion.uFloodH.value >= 0) {
+    for (const [index, front] of fronts.entries()) {
+      if (front.visible) ribbonPoint(pathObj[0].geometry, motion.uFloodH.value, motion.uBlend.value, front.position, index);
+    }
+  }
+}
+
+let trace = null, droplet = null, traceActiveUntil = 0;
 export function setTrace(pts) {
   clearTrace(); if (!scene || pts.length < 2) return;
-  const seg = []; let prev = null;
-  for (const ll of pts) { const [x, z] = toXZ(...ll), v = [x, heightAt(...ll) + 0.7, z]; if (prev) seg.push(...prev, ...v); prev = v; }
-  // scenario ink: yellow line with a thin black edge (no base-map layer uses it)
-  trace = [[9, 0x1b2a32, 1], [6, 0xffd60a, 1]].map(([w, c, o], k) => {
-    const g = new LineSegmentsGeometry(); g.setPositions(seg);
-    const m = new LineMaterial({ color: c, linewidth: w, transparent: true, opacity: o, depthTest: false });
-    m.resolution.set(host.clientWidth || 1, host.clientHeight || 1); lineMats.push(m);
-    const o2 = new LineSegments2(g, m); o2.renderOrder = 6 + k; scene.add(o2); return o2;
-  });
-  trace.n = seg.length / 6; setTraceProgress(0);
+  const geometry = ribbonGeometry(pts.map(channelPoint));
+  if (!geometry) return;
+  trace = waterRibbon(geometry, false);
+  droplet = beacon({ TRACE: 1 });
+  traceActiveUntil = REDUCED ? 0 : Infinity;
+  setTraceProgress(0);
 }
-export function setTraceProgress(f) { if (!trace) return; const n = Math.max(1, Math.round(trace.n * f)); for (const o of trace) o.geometry.instanceCount = n; dirty = true; }
-export function clearTrace() { if (!trace) return; for (const o of trace) { scene.remove(o); o.geometry.dispose(); lineMats.splice(lineMats.indexOf(o.material), 1); o.material.dispose(); } trace = null; dirty = true; }
+export function setTraceProgress(f) {
+  if (!trace) return;
+  const fraction = REDUCED ? 1 : THREE.MathUtils.clamp(f, 0, 1);
+  motion.uRevealKm.value = trace[0].geometry.userData.totalKm * fraction;
+  droplet.visible = fraction > 0;
+  droplet.material.uniforms.uPulse.value = 1 - THREE.MathUtils.smoothstep(fraction, .96, 1);
+  if (!REDUCED) traceActiveUntil = fraction < 1 ? Infinity : (traceActiveUntil === Infinity ? performance.now() + 2500 : traceActiveUntil);
+  waterDirty = true;
+}
+export function clearTrace() {
+  if (!trace) return;
+  removeOverlay(...trace); removeOverlay(droplet);
+  trace = droplet = null; traceActiveUntil = 0; dirty = true;
+}
 
 // ---- place-name labels: ranked, shown by zoom, no overlaps (2D canvas over the WebGL view) ----
 // items: [{ ll, text, rank, pri }]  rank 0 = always shown … 4 = only when close; pri breaks ties (the capital first)
@@ -497,55 +726,87 @@ function pickHandlers(el) {
 }
 
 // ---- earthquake overlay ----
-export function setShaking(grid, a, b) {
-  const t = uni.overlay.value, d = t.image.data;
-  // grid row 0 is north; DataTexture row 0 is v = 0 (south) — flip rows
-  for (let j = 0; j < VIEW.ny; j++) for (let i = 0; i < VIEW.nx; i++) d[(VIEW.ny - 1 - j) * VIEW.nx + i] = Math.round((grid[j * VIEW.nx + i] / 10) * 255);
-  t.needsUpdate = true; uni.overlayOn.value = 1; scheduleDetail();
-  uni.rupA.value.set(...toXZ(...a)); uni.rupB.value.set(...toXZ(...b)); dirty = true;
-}
-export const setShakeRadius = (km) => { uni.radius.value = km; dirty = true; };
-export const clearShaking = () => { uni.overlayOn.value = 0; scheduleDetail(); dirty = true; };
+const faultFrag = `${scenarioInk}
+uniform float radius, halfLength;
+varying vec4 vChannel;
+void main(){
+  float tip = .8 * radius, distanceKm = abs(vChannel.y - halfLength);
+  float pixel = max(.01, fwidth(distanceKm));
+  float opened = smoothstep(-pixel, pixel, tip - distanceKm) * smoothstep(0., 1., radius);
+  float glow = (1. - smoothstep(0., 13., abs(tip - distanceKm))) * (1. - smoothstep(halfLength, halfLength + 12., tip));
+  vec3 seam = mix(vec3(184.,50.,42.) / 255., ink, smoothstep(.44, .7, abs(vChannel.x)));
+  seam = mix(seam, mix(gold, foam, glow), glow);
+  gl_FragColor = vec4(seam, opened * (.9 + .1 * glow));
+}`;
 
-// ---- flood path ----
-// Arrival times only grow downstream, so the flooded part is always a prefix of the path:
-//   ahead  = thin dashed dark line along the whole route
-//   flood  = thick yellow line on a black edge, drawn up to the earliest front;
-//            pale yellow between the latest and earliest fronts (arrived somewhere in the range), yellow before it.
-let pathObj = null, pathArr = null, marker = null;
-const P_ARRIVED = [1, 0.84, 0.04], P_BAND = [1, 0.93, 0.55];
+const shockFrag = `${seismic}
+void main(){
+  float radial = length(vXZ - (rupA + rupB) * .5);
+  float phase = fract((radius * .38 - radial) / 22.);
+  float distanceKm = min(phase, 1. - phase) * 22.;
+  float ring = 1. - smoothstep(.05, max(1.35, 1.5 * fwidth(radial)), distanceKm);
+  float fade = envelope() * (1. - smoothstep(3., 47., radial)) * (1. - smoothstep(0., 790., radius));
+  gl_FragColor = vec4(1.,.945,.7, .82 * fade * ring * smoothstep(0., 3., radius * .38 - radial));
+}`;
+
+function shockPatch(centre) {
+  const [lon, lat] = centre, span = 52;
+  const col = THREE.MathUtils.clamp(Math.floor((lon - BOX.w) / VIEW.step) - span / 2, 0, VIEW.nx - span - 1);
+  const row = THREE.MathUtils.clamp(Math.floor((BOX.n - lat) / VIEW.step) - span / 2, 0, VIEW.ny - span - 1);
+  const patch = new THREE.PlaneGeometry(1, 1, span, span);
+  for (let index = 0; index < patch.attributes.position.count; index++) {
+    const source = (row + Math.floor(index / (span + 1))) * VIEW.nx + col + index % (span + 1);
+    patch.attributes.position.copyAt(index, terrain.geometry.attributes.position, source);
+    patch.attributes.uv.copyAt(index, terrain.geometry.attributes.uv, source);
+  }
+  return overlayMesh(patch, 5, vert, shockFrag, {}, uni, scene);
+}
+
+let fault = null, shock = null;
+export function setShaking(mag, a, b) {
+  uni.mag.value = mag; uni.overlayOn.value = 1; scheduleDetail();
+  uni.rupA.value.set(...toXZ(...a)); uni.rupB.value.set(...toXZ(...b));
+  if (fault) removeOverlay(fault);
+  if (shock) removeOverlay(shock);
+  const along = (fraction) => [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+  const geometry = ribbonGeometry(Array.from({ length: 49 }, (_, index) => channelPoint(along(index / 48))));
+  fault = geometry && overlayMesh(geometry, 5, ribbonVert, faultFrag, { FAULT: 1 },
+    { ...motion, radius: uni.radius, halfLength: { value: geometry.userData.totalKm / 2 } }, scene);
+  shock = shockPatch(along(.5));
+  setShakeRadius(0); dirty = true;
+}
+export const setShakeRadius = (km) => {
+  const radius = REDUCED ? 800 : km;
+  if (shock) shock.visible = radius > 0 && radius < 790;
+  if (uni.radius.value !== radius) { uni.radius.value = radius; dirty = true; }
+};
+export const clearShaking = () => {
+  if (fault) removeOverlay(fault);
+  if (shock) removeOverlay(shock);
+  fault = shock = null;
+  uni.overlayOn.value = 0; scheduleDetail(); dirty = true;
+};
+
+let pathObj = null, marker = null;
 export function setPath(pts) {
   clearPath();
-  if (pts.length < 2) return;
-  const seg = [], arr = [];
-  for (let k = 1; k < pts.length; k++) {
-    for (const q of [pts[k - 1], pts[k]]) { const [x, z] = toXZ(...q.ll); seg.push(x, heightAt(...q.ll) + 0.6, z); }
-    arr.push(pts[k].arrivalH || [0, 0]); // segment k-1 is flooded once the water reaches its far end
-  }
-  pathArr = arr;
-  const line = (w, color, opts = {}) => {
-    const g = new LineSegmentsGeometry(); g.setPositions(seg); if (opts.vertexColors) g.setColors(new Float32Array(seg.length).fill(1));
-    const m = new LineMaterial({ color, linewidth: w, depthTest: false, transparent: true, ...opts }); m.resolution.set(host.clientWidth || 1, host.clientHeight || 1); lineMats.push(m);
-    const o = new LineSegments2(g, m); if (opts.dashed) o.computeLineDistances(); scene.add(o); return o;
-  };
-  pathObj = [line(2.5, 0x1b2a32, { dashed: true, dashSize: 1.6, gapSize: 1.2, opacity: 0.75 }), line(9, 0x1b2a32), line(6, 0xffffff, { vertexColors: true })];
-  pathObj.forEach((o, k) => (o.renderOrder = 3 + k));
+  if (!scene || pts.length < 2) return;
+  const geometry = ribbonGeometry(pts.map(({ ll, arrivalH, peak }) => ({ ...channelPoint(ll), arrivalH, peak })));
+  if (!geometry) return;
+  pathObj = waterRibbon(geometry, true);
   setPathTime(-1);
 }
-// h < 0: no time chosen yet, show the whole route as flooded
 export function setPathTime(h) {
   if (!pathObj) return;
-  const n = pathArr.length, buf = pathObj[2].geometry.attributes.instanceColorStart.data, a = buf.array;
-  let reach = 0;
-  for (let k = 0; k < n; k++) { const [e, l] = pathArr[k]; if (h >= 0 && h < e) break; reach = k + 1; const c = h < 0 || h >= l ? P_ARRIVED : P_BAND; a.set(c, 6 * k); a.set(c, 6 * k + 3); }
-  buf.needsUpdate = true;
-  pathObj[1].geometry.instanceCount = pathObj[2].geometry.instanceCount = reach;
-  pathObj[1].visible = pathObj[2].visible = reach > 0;
-  dirty = true;
+  if (REDUCED && inPlayback) h = -1;
+  if (motion.uFloodH.value === h) return;
+  motion.uFloodH.value = h;
+  waterDirty = true;
 }
 export function clearPath() {
-  if (pathObj) for (const o of pathObj) { scene.remove(o); o.geometry.dispose(); lineMats.splice(lineMats.indexOf(o.material), 1); o.material.dispose(); }
-  pathObj = null; pathArr = null; if (fronts) hideFronts(); dirty = true;
+  if (pathObj) removeOverlay(...pathObj);
+  pathObj = null; motion.uFloodH.value = -1;
+  hideFronts(); dirty = true;
 }
 
 // single highlighted location (search result / epicentre / lake): a slim survey pin
@@ -566,21 +827,54 @@ export function setMarker(ll, color = '#1B2A32') {
 }
 export const hideMarker = () => { if (marker) { marker.visible = false; dirty = true; } };
 
-// Earliest and latest flood fronts: two flat rings riding the path.
+const beaconVert = `uniform float uHeight; varying vec2 local;
+void main(){
+  local = position.xy * 68.;
+  vec4 view = modelViewMatrix * vec4(0.,0.,0.,1.);
+  view.xy += local * (-2. * view.z / (projectionMatrix[1][1] * uHeight));
+  gl_Position = projectionMatrix * view;
+}`;
+const beaconFrag = `${scenarioInk}
+uniform float uPulse;
+varying vec2 local;
+float pulse(float distancePx, float phase){
+  float ring = abs(distancePx - (8. + phase * 23.));
+  return (1. - smoothstep(.3, 1.65, ring)) * (1. - phase) * smoothstep(0., .14, phase);
+}
+void main(){
+  if (uPrint > .5) discard;
+  float radial = length(local), size = 8.;
+  vec3 core = gold, rim = ink;
+  #ifdef TRACE
+    size = 4.5 + 2. * uPulse;
+    core = mix(gold, foam, uPulse * (1. - smoothstep(0., size, radial)));
+  #else
+    if (uFloodH < 0.) discard;
+    #ifdef LATE
+      core = ink; rim = gold;
+    #endif
+  #endif
+  float phase = uTime * .72;
+  float shock = uPulse * (pulse(radial, fract(phase)) + pulse(radial, fract(phase + .5)));
+  vec3 color = mix(core, rim, smoothstep(size - 2.9, size - 1.9, radial));
+  float disc = 1. - smoothstep(size - .6, size + .6, radial);
+  gl_FragColor = vec4(mix(ink, color, disc), max(disc, .64 * shock));
+}`;
+function beacon(defines) {
+  return overlayMesh(new THREE.PlaneGeometry(), 6, beaconVert, beaconFrag, defines,
+    { ...motion, uPulse: { value: REDUCED ? 0 : 1 } });
+}
+
 let fronts = null;
 export function setFronts(early, late) {
-  if (!scene) return;
-  if (!fronts) {
-    // earliest front: yellow ring outlined in black; latest front: black ring outlined in yellow
-    fronts = [[0xffd60a, 0x1b2a32], [0x1b2a32, 0xffd60a]].map(([fill, line]) => {
-      const g = new THREE.Group(), mat = (c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, depthTest: false });
-      const outer = new THREE.Mesh(new THREE.RingGeometry(2.6, 5, 40), mat(line)), inner = new THREE.Mesh(new THREE.RingGeometry(3.05, 4.55, 40), mat(fill));
-      outer.renderOrder = 5; inner.renderOrder = 6; inner.position.y = 0.01; g.add(outer, inner);
-      g.rotation.x = -Math.PI / 2; scene.add(g); return g;
-    });
-  }
-  [early, late].forEach((ll, k) => { const f = fronts[k]; f.visible = !!ll; if (ll) { const [x, z] = toXZ(...ll); f.position.set(x, heightAt(...ll) + 0.5, z); } });
-  dirty = true;
+  if (!scene || (REDUCED && inPlayback) || (!fronts && !early && !late)) return;
+  fronts ??= [beacon({}), beacon({ LATE: 1 })];
+  [early, late].forEach((ll, index) => {
+    const front = fronts[index];
+    front.visible = !!ll;
+    if (ll && !pathObj) front.position.copy(channelPoint(ll));
+  });
+  waterDirty = true;
 }
 export const hideFronts = () => setFronts(null, null);
 
@@ -607,8 +901,13 @@ export function printImage({ bounds, cw = 1000, ch = 540, k = 2, km = 'km' }) {
   common.fogNear.value = scene.fog.near = dist * 3; common.fogFar.value = scene.fog.far = dist * 6;
   // rivers at full strength on paper (scenario screens fade them behind the scenario)
   for (const o of netObjs) { o.visible = common.rise.value > 0.999 && !!layers.network?.visible && o.userData.minKm2 >= netMinKm2 && eq < o.userData.maxDist * 1.6; o.material.opacity = 0.9; }
-  const sc = Math.max(0.35, eq / 260); if (marker) marker.scale.setScalar(sc); if (fronts) fronts.forEach((f) => f.scale.setScalar(sc));
-  renderer.render(scene, camera);
+  if (marker) marker.scale.setScalar(Math.max(0.35, eq / 260));
+  motion.uPrint.value = 1;
+  sizeOverlays(dist, ch);
+  const radius = uni.radius.value;
+  uni.radius.value = 800;
+  try { renderMap(false); }
+  finally { motion.uPrint.value = 0; uni.radius.value = radius; }
   const out = document.createElement('canvas'); out.width = cw * k; out.height = ch * k;
   const c = out.getContext('2d'); c.drawImage(renderer.domElement, 0, 0);
   paintLabels(c, k, cw, cw, ch, eq * 0.8, 140);
