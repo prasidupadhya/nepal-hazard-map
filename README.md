@@ -3,6 +3,7 @@
 [![CI](https://github.com/prasidupadhya/nepal-hazard-map/actions/workflows/ci.yml/badge.svg)](https://github.com/prasidupadhya/nepal-hazard-map/actions/workflows/ci.yml)
 [![Daily data copy](https://github.com/prasidupadhya/nepal-hazard-map/actions/workflows/daily.yml/badge.svg)](https://github.com/prasidupadhya/nepal-hazard-map/actions/workflows/daily.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0a6787.svg)](LICENSE)
+[![On GitHub's Eye View](https://img.shields.io/badge/on-GitHub's_Eye_View-39d0ff)](https://johnnythetank.github.io/githubs-eye-view/#layers=nepal-rain-gauges,nepal-river-levels)
 
 **[nepal-hazard-map.vercel.app](https://nepal-hazard-map.vercel.app)** · English and नेपाली
 
