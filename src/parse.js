@@ -1,5 +1,10 @@
 // Pure parsers for BIPAD API pages. BIPAD republishes DHM river/rain readings
 // (dataSource "hydrology.gov.np") and NEMRC earthquake events.
+export const BIPAD = {
+  api: 'https://bipadportal.gov.np/api/v1/',
+  rivers: 'river/?format=json&limit=500&ordering=-id',
+  rain: 'rain/?format=json&limit=800&ordering=-measured_on',
+};
 const r5 = (x) => Math.round(x * 1e5) / 1e5;
 // Region around Nepal (lon 78–90, lat 25–32). A point whose two values fit only
 // when swapped is swapped back; anything else outside is dropped.
@@ -44,6 +49,19 @@ export function parseQuakes(rows) {
   return rows.filter((r) => r.eventOn && r.magnitude != null).map((r) => ({ r, ll: pt(r.point) })).filter((x) => x.ll).map(({ r, ll }) => ({
     id: r.id, mag: r.magnitude, ll, place: r.address || '', district: r.district ?? null, at: r.eventOn,
   })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+// USGS catalogue (GeoJSON): fills the time NEMRC's feed does not cover. `src` marks these rows.
+export function parseUsgs(features) {
+  return features.filter((f) => f.properties.mag != null).map((f) => ({ f, ll: pt(f.geometry) })).filter((x) => x.ll).map(({ f, ll }) => ({
+    id: f.id, mag: Math.round(f.properties.mag * 10) / 10, ll, place: f.properties.place || '', district: null, src: 'USGS', at: new Date(f.properties.time).toISOString(),
+  }));
+}
+// One list from both networks. The same earthquake (within 2 minutes and 1.5°) is kept once, as NEMRC reported it.
+export function oneQuakeList(quakes) {
+  const nemrc = quakes.filter((q) => !q.src);
+  const same = (u) => nemrc.some((n) => Math.abs(Date.parse(n.at) - Date.parse(u.at)) < 120000 && Math.hypot(n.ll[0] - u.ll[0], n.ll[1] - u.ll[1]) < 1.5);
+  return quakes.filter((q) => !q.src || !same(q)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 export function parseIncidents(rows) {

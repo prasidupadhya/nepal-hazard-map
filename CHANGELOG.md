@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Sources page:** every publisher, paper, licence and tool, with links, and
+  who uses this data. Adds the notice the HydroSHEDS licence asks for and
+  corrects the title of the ICIMOD (2020) report.
+- **Live river levels and rain:** when the daily copy is over an hour old, the
+  browser reads newer readings straight from BIPAD.
+- **Earthquakes since August 2025:** NEMRC's feed stopped on 22 August 2025, so
+  later ones come from the USGS, marked as such.
+- **New animations** for lake bursts, earthquakes and river traces, with a clock
+  on the map.
+- Fixed: gauges with no published warning level were counted as "below warning".
+- Fixed: after a failed download, a river trace, a lake burst or "Load older"
+  stayed on "Loading…" and could not be tried again.
+- Fixed: map dots and shaking colours did not match the key; "Link copied" was
+  shown as a label for the date of the data copy; "1 gauges".
+- Fixed: accessibility of the search box, the data-age list and table headers.
+
 ## 1.0.0 (2026-11-23)
 
 The first complete release.
