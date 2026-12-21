@@ -2,6 +2,7 @@ import { T, t, setLang, lang, name, num } from './i18n.js';
 import { map, mapModule } from './map.js';
 import { VIEWS, lakesReady } from './views.js';
 import { ROUTE, D8, cellLL } from './grid.js';
+import { PEAKS } from './skyline.js';
 
 // The river network is the only layer on at first; the rest are a tap away in the map key.
 export const state = { latest: null, places: [], rivers: null, layers: { network: true, lakes: false, rivers: false, rain: false, quakes: false, incidents: false }, view: null };
@@ -42,13 +43,13 @@ function chips() {
 }
 $('#chips').onclick = (e) => {
   const tg = e.target.closest('.key-toggle');
-  if (tg) { const open = $('#chips').classList.toggle('open'); tg.setAttribute('aria-expanded', open); return; }
+  if (tg) { const open = $('#chips').classList.toggle('open'); tg.setAttribute('aria-expanded', open); map.measureKey(); return; }
   const b = e.target.closest('[data-l]'); if (!b) return;
   const k = b.dataset.l; state.layers[k] = !state.layers[k]; b.setAttribute('aria-pressed', state.layers[k]); map.showLayer(k, state.layers[k]);
   $('#chips .key-toggle .count').textContent = num(Object.values(state.layers).filter(Boolean).length);
 };
 // The map key and the user's layer choices apply on the map view; scenario screens pass the layers they need.
-export function showChips(on, only) { $('#chips').hidden = !on; map.setNetworkMin(only ? 1000 : 0); for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : on && state.layers[k]); }
+export function showChips(on, only) { $('#chips').hidden = !on; map.measureKey(); map.setNetworkMin(only ? 1000 : 0); for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : on && state.layers[k]); }
 
 // ---------- scale bar + north arrow ----------
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500];
@@ -119,7 +120,6 @@ export async function route() {
   state.view = v;
   document.body.classList.toggle('full', !!v.full);
   if (!v.full) requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-  $('#legend').hidden = true;
   try { await v.enter(panel, () => my === gen); }
   catch (err) {
     // the data could not be loaded (first visit with a bad connection): say so and offer a retry
@@ -132,13 +132,16 @@ export async function route() {
   if (my === gen) performance.mark('view:' + key);
 }
 // a new screen starts at the top: on phones the whole page scrolls, and the map must be in view again
-window.addEventListener('hashchange', () => { route(); panel.scrollTop = 0; window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { const was = state.view; route(); if (state.view === was && was.full) return; panel.scrollTop = 0; window.scrollTo(0, 0); }); // another list on the data page keeps its place
 
 // ---------- place names on the map (current language) ----------
 export function drawLabels() {
   if (!state.places.length || !map.ready()) return;
   const rank = (p) => (p.t === 'm' ? [0, 0, 1, 3, 4][p.k] : 2); // metropolitan, sub-metropolitan, districts, municipalities, rural
-  map.setLabels(state.places.filter((p) => p.t === 'm' || p.t === 'd').map((p) => ({ ll: p.ll, text: name(p), rank: rank(p), pri: p.t === 'm' && p.en === 'Kathmandu' ? 1 : 0 })));
+  map.setLabels([
+    ...state.places.filter((p) => p.t === 'm' || p.t === 'd').map((p) => ({ ll: p.ll, text: name(p), rank: rank(p), pri: p.t === 'm' && p.en === 'Kathmandu' ? 1 : 0 })),
+    ...PEAKS.map(([n, lon, lat, m], i) => ({ ll: [lon, lat], text: `${name(n)} ${num(m)} ${t('m')}`, rank: i ? 1 : 0, kind: 'peak' })),
+    ...map.gridLabels((d, side) => `${num(d)}°${t('side' + side)}`)]);
 }
 // Douglas–Peucker: drop points within tol (degrees) of the line between kept points
 function simplify(pts, tol) {
@@ -205,7 +208,7 @@ export const dataReady = dataP;
 // map-only follow-ups wait on this; with no 3D map they simply never run (nothing else waits on it)
 export const mapReady = mapP.catch(() => new Promise(() => {}));
 // rivers are decoded when the browser is idle, so they never compete with the first frames
-export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); (window.requestIdleCallback || setTimeout)(() => loadRivers(), { timeout: 1500 }); });
+export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); map.measureKey(); (window.requestIdleCallback || setTimeout)(() => loadRivers(), { timeout: 1500 }); });
 // no 3D map (no WebGL, or it failed to start): everything else still works, and the map area says why
 mapP.catch(() => { document.body.classList.add('nogl'); const n = document.createElement('p'); n.className = 'nogl-note'; n.dataset.t = 'noMap'; n.textContent = t('noMap'); $('#stage').append(n); });
 ready.catch(() => {});

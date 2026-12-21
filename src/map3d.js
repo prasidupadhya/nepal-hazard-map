@@ -16,13 +16,13 @@ export const toLL = (x, z) => [C.lon + x / KX, C.lat - z / KM_PER_DEG_LAT];
 
 // the point and shaking shaders write colours straight to the screen: keep them exactly as in the map key
 const screenColor = (hex) => new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
-const MIST = 0xe7ecea, BASE = 12; // page/fog colour; slab thickness below sea level (scene km)
+const MIST = 0xe7ecea, BASE = 16; // page/fog colour; slab thickness below sea level (scene km)
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let netMinKm2 = 0; // scenario screens show only main rivers, for orientation
 export const setNetworkMin = (km2) => { netMinKm2 = km2; for (const o of netObjs) o.material.opacity = km2 ? 0.35 : 0.95; dirty = true; }; // faded behind scenarios
 let labelCanvas, lctx, labels = []; const labelW = new Map(), lineMats = [], netObjs = [];
 let hidden = false, labelKey = '';
-let inset = 0, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null;
+let inset = 0, insetB = 0, canvasH = 1, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null;
 const layers = {};
 // shared by terrain, slab sides, points: rise = intro animation (0 → 1), fog follows camera distance
 const common = { rise: { value: REDUCED ? 1 : 0 }, fogNear: { value: 900 }, fogFar: { value: 2600 }, fogColor: { value: new THREE.Color(MIST) } };
@@ -134,12 +134,12 @@ void main(){
   base = mix(base, ink, contour(vElev, 250.) * .09 + contour(vElev, 1000.) * .2);
   gl_FragColor = vec4(mix(base, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.);
 }`;
-// Cut sides of the slab: silt with faint strata, darker toward the base.
+// Cut sides of the slab: stacked layers of 500 m, like the edge of a cut relief model, darker toward the base.
 const wallVert = `uniform float rise; attribute float top; varying float vY; varying float vDepth;
 void main(){ vec3 p = position; if (top > .5) p.y *= rise; vY = p.y; vec4 mv = modelViewMatrix * vec4(p,1.); vDepth = -mv.z; gl_Position = projectionMatrix * mv; }`;
 const wallFrag = `${FOG} varying float vY;
-void main(){ float s = 1. - smoothstep(0., .08, abs(fract(vY / 3.) - .5) - .42); vec3 c = mix(vec3(.36,.34,.29), vec3(.62,.59,.52), smoothstep(-${BASE}., 2., vY));
-  c *= .94 + .06 * s; gl_FragColor = vec4(mix(c, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.); }`;
+void main(){ float f = vY / ${(EXAG / 2).toFixed(2)}, w = fwidth(f), s = (1. - smoothstep(0., w * 1.2, abs(fract(f) - .5))) * (1. - smoothstep(.25, .6, w));
+  vec3 c = mix(vec3(.44,.42,.36), vec3(.69,.66,.58), smoothstep(-${BASE}., 3., vY)); c = mix(c, vec3(.9,.91,.88), .5 * s); gl_FragColor = vec4(mix(c, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.); }`;
 
 export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   host = el; onPick = pick; onFrame = frame;
@@ -161,6 +161,7 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   controls.enableDamping = true; controls.dampingFactor = 0.08; // softer: wheel and trackpad steps blend into one glide
   controls.zoomSpeed = 0.7; controls.zoomToCursor = true;
   controls.maxPolarAngle = 1.3; controls.minDistance = 25; controls.maxDistance = 1400;
+  controls.addEventListener('start', () => { chase = null; chaseHeld = true; }); // a hand on the map always wins over a camera move
   controls.addEventListener('change', () => { dirty = true; scheduleDetail(); });
   new ResizeObserver(resize).observe(el); resize();
 
@@ -182,7 +183,7 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   geo.computeBoundingSphere();
   terrain = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: uni, vertexShader: vert, fragmentShader: frag }));
   scene.add(terrain);
-  buildSlab(pos);
+  buildSlab(pos); buildGraticule();
   pickHandlers(renderer.domElement);
   loop(performance.now());
   intro();
@@ -213,6 +214,22 @@ function buildSlab(pos) {
   shadow.rotation.x = -Math.PI / 2; shadow.position.set(16, -BASE - 18, 22); scene.add(shadow);
 }
 
+// The table the model stands on is a survey sheet: a line for every degree, labelled at the west and south edges.
+const TABLE = -BASE - 17, GRID = { w: 70, e: 98, s: 20, n: 42 };
+let graticule = null;
+function buildGraticule() {
+  const p = [];
+  for (let lon = GRID.w; lon <= GRID.e; lon++) for (let lat = GRID.s; lat < GRID.n; lat++) for (const y of [lat, lat + 1]) { const [x, z] = toXZ(lon, y); p.push(x, TABLE, z); }
+  for (let lat = GRID.s; lat <= GRID.n; lat++) for (let lon = GRID.w; lon < GRID.e; lon++) for (const x0 of [lon, lon + 1]) { const [x, z] = toXZ(x0, lat); p.push(x, TABLE, z); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  graticule = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x1b2a32, transparent: true, opacity: 0.13 }));
+  graticule.renderOrder = 1; scene.add(graticule);
+}
+// labels for setLabels: text(degrees, 'E' | 'N')
+export const gridLabels = (text) => [
+  ...[80, 81, 82, 83, 84, 85, 86, 87, 88].map((d) => ({ ll: [d, 25.55], y: TABLE, text: text(d, 'E'), rank: 0, kind: 'grid' })),
+  ...[27, 28, 29, 30].map((d) => ({ ll: [79.35, d], y: TABLE, text: text(d, 'N'), rank: 0, kind: 'grid' }))];
+
 // ---- sharp close-up terrain ----
 // Zoomed in, a 4×4 block of Terrarium elevation tiles (AWS Open Data, 38–270 m per pixel) replaces the overview
 // surface around the view. Each tile is a fine mesh lit live with the overview's light and colours, so it stays sharp
@@ -235,11 +252,12 @@ float contour(float v, float step){ float f = v / step, w = max(fwidth(f), 1e-4)
 void main(){
   if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) >= uF) discard; // dissolve in/out
   float shade = max(0., dot(normalize(vN), normalize(vec3(-.5, .62, -.6)))); // light from the north-west, as the overview
-  vec3 c = ramp(vElev) * min(1.12, .42 + .88 * shade); // a little more contrast than the overview's baked shading: its mesh is smoother
+  vec3 c = ramp(vElev) * min(1.1, .6 + .62 * shade); // tuned to the overview's baked shading
   if (shade < .62) c *= 1. + (vec3(.86,.92,1.04) - 1.) * (.62 - shade) * 1.6;
   float inside = texture2D(nepalMask, vBuv).r;
-  vec3 mist = vec3(231.,236.,234.) / 255. * min(1.1, .72 + .4 * shade);
+  vec3 mist = vec3(231.,236.,234.) / 255. * min(1.08, .78 + .34 * shade);
   c = mix(mist, c, inside);
+  c = pow(c, vec3(2.0)); // the overview texture is decoded the same way: without this the close-up looks washed out next to it
   c = mix(c, vec3(.106,.165,.196), contour(vElev, 250.) * .09 + contour(vElev, 1000.) * .2);
   gl_FragColor = vec4(mix(c, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.);
 }`;
@@ -264,10 +282,22 @@ function detailTile(z, x, y) {
   if (detail.cache.size > 64) { const [k0, p0] = detail.cache.entries().next().value; detail.cache.delete(k0); p0.then((g) => g.dispose()).catch(() => {}); }
   return p;
 }
+// Each tile is built on its own, so heights and light differ a little along a shared edge: average both, and no seam shows.
+function stitch(a, b, below) {
+  for (const name of ['position', 'normal']) {
+    const A = a.attributes[name], B = b.attributes[name];
+    for (let k = 0; k < DN; k++) for (let c = 0; c < 3; c++) {
+      const i = 3 * (below ? (DN - 1) * DN + k : k * DN + DN - 1) + c, j = 3 * (below ? k : k * DN) + c;
+      A.array[i] = B.array[j] = (A.array[i] + B.array[j]) / 2;
+    }
+    A.needsUpdate = B.needsUpdate = true;
+  }
+}
 // Close-up blocks on screen: each dissolves toward its target (1 = shown, 0 = gone) over FADE_MS.
 const FADE_MS = 350;
 function stepDetail(dt) {
   let moving = false;
+  if (detail.layers.at(-1).uF.value === 1) for (const L of detail.layers.slice(0, -1)) L.target = 0;
   for (const L of detail.layers) {
     const f = L.uF.value, next = L.target > f ? Math.min(1, f + dt / FADE_MS) : Math.max(0, f - dt / FADE_MS);
     if (next !== f) { L.uF.value = REDUCED ? L.target : next; moving = true; }
@@ -317,11 +347,12 @@ async function updateDetail() {
   if (!detail.border) { try { await loadBorder(); } catch { return off(); } }
   let geos; try { geos = await Promise.all(tiles.map((t) => detailTile(...t))); } catch { return; }
   if (detail.want !== key) return; // the view moved on meanwhile
-  const uF = { value: 0 }, mat = new THREE.ShaderMaterial({ uniforms: { ...common, nepalMask: detail.mask, uF }, vertexShader: detailVert, fragmentShader: detailFrag });
+  tiles.forEach(([, x, y], i) => tiles.forEach(([, x2, y2], j) => { if (x2 === x + 1 && y2 === y) stitch(geos[i], geos[j], 0); if (x2 === x && y2 === y + 1) stitch(geos[i], geos[j], 1); }));
+  const uF = { value: 0 }, mat = new THREE.ShaderMaterial({ uniforms: { ...common, nepalMask: detail.mask, uF }, vertexShader: detailVert, fragmentShader: detailFrag, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -40 });
   const group = new THREE.Group(); geos.forEach((g) => group.add(new THREE.Mesh(g, mat))); scene.add(group);
   const [ax, az] = toXZ(Math.max(BOX.w, lonOf(x0, z)), Math.min(BOX.n, latOf(y0, z))), [bx, bz] = toXZ(Math.min(BOX.e, lonOf(x0 + 4, z)), Math.max(BOX.s, latOf(y0 + 4, z)));
-  for (const L of detail.layers) L.target = 0;
-  detail.layers.push({ group, uF, target: 1, rect: new THREE.Vector4(ax, az, bx, bz) });
+  for (const L of detail.layers) L.mat.polygonOffsetUnits = 0; // the new block lies on top; the old one stays until it is covered (stepDetail)
+  detail.layers.push({ group, uF, mat, target: 1, rect: new THREE.Vector4(ax, az, bx, bz) });
   detail.key = key; dirty = true;
 }
 
@@ -338,17 +369,19 @@ function resize() {
   const w = host.clientWidth, h = host.clientHeight;
   hidden = !w || !h;
   if (hidden) return; // map hidden (data/about pages): keep the framebuffer, render nothing until shown
-  cssH = h; labelKey = ''; renderer.setSize(w, h, false);
+  canvasH = h; cssH = h + insetB; labelKey = ''; renderer.setSize(w, h, false);
   labelCanvas.width = Math.round(w * devicePixelRatio); labelCanvas.height = Math.round(h * devicePixelRatio);
   for (const m of lineMats) m.resolution.set(w, h);
   // On desktop the sheet floats over the right of the map: shift the projection centre so that
   // flights and the overview centre in the part of the map people can see.
   const pr0 = document.getElementById('panel')?.getBoundingClientRect(), hr = host.getBoundingClientRect();
   inset = pr0 && pr0.width && pr0.left > hr.left + 200 && pr0.left < hr.right ? Math.round(hr.right - pr0.left + 16) : 0;
-  camera.aspect = (w + inset) / h;
-  if (inset) camera.setViewOffset(w + inset, h, inset, 0, w, h); else camera.clearViewOffset();
+  camera.aspect = (w + inset) / cssH;
+  if (inset || insetB) camera.setViewOffset(w + inset, cssH, inset, insetB, w, h); else camera.clearViewOffset();
   camera.updateProjectionMatrix(); dirty = true;
 }
+// the section strip covers the bottom of the map: centre views in what is left above it
+export const setBottomInset = (px) => { if (insetB !== px) { insetB = px; resize(); measureKey(); } };
 export const requestRender = () => { dirty = true; };
 
 // Adaptive resolution: while frames render back to back, drop the pixel ratio when
@@ -384,6 +417,12 @@ function loop(now) {
     waterDirty = true;
   }
   if (detail.layers.length && stepDetail(Math.min(50, delta))) dirty = true;
+  if (chase && !anim) {
+    const k = 1 - Math.exp(-delta / 650), off = camera.position.clone().sub(controls.target);
+    controls.target.lerp(chase.at, k); off.lerp(new THREE.Vector3(...LOW).multiplyScalar(chase.dist), k); camera.position.copy(controls.target).add(off);
+    if (now - lastTiles > 450) { lastTiles = now; updateDetail(); } // the timer in scheduleDetail waits for stillness, which never comes here
+    dirty = true;
+  }
   loop.last = now;
   const moved = controls.update();
   adapt(now, dirty || moved || waterDirty);
@@ -393,7 +432,7 @@ function loop(now) {
     const risen = common.rise.value > 0.999;
     for (const o of netObjs) o.visible = risen && !!layers.network?.visible && dist < o.userData.maxDist && o.userData.minKm2 >= netMinKm2; // rivers appear once the relief has risen
     if (marker) marker.scale.setScalar(Math.max(0.35, dist / 260));
-    sizeOverlays(dist, cssH);
+    sizeOverlays(dist, canvasH);
     renderMap(!anim && !moved && !REDUCED && (traceLive || (pathObj && motion.uFloodH.value >= 0)));
     dirty = waterDirty = false;
     drawLabels(dist);
@@ -411,18 +450,38 @@ export function resetNorth() {
   anim = { t0: performance.now(), ms: REDUCED ? 1 : 700, step: (e) => { const a = a0 + da * e; camera.position.set(controls.target.x + r * Math.sin(a), camera.position.y, controls.target.z + r * Math.cos(a)); } };
 }
 
+// Follow a moving point (the flood front) until told to stop or until someone takes hold of the map.
+const LOW = [0, 0.62, 0.78]; // lower than the usual view, so the valleys show their depth
+let chase = null, chaseHeld = false, lastTiles = 0;
+export function follow(ll, dist) {
+  if (!ll) { chase = null; return; }
+  if (REDUCED || chaseHeld || !scene) return;
+  chase ??= { at: new THREE.Vector3() }; chase.dist = dist;
+  const [x, z] = toXZ(...ll); chase.at.set(x, heightAt(...ll), z);
+}
+export const freeFollow = () => { chaseHeld = false; };
+export const followHeld = () => chaseHeld;
+
 // Smooth camera flight to a place; `dist` = viewing distance in km.
-export function flyTo(lon, lat, dist = 120, ms = 1400) {
+export function flyTo(lon, lat, dist = 120, ms = 1400, low = false) {
   if (!camera) return;
+  chase = null;
   const [x, z] = toXZ(lon, lat), y = heightAt(lon, lat);
   const t0 = controls.target.clone(), t1 = new THREE.Vector3(x, y, z);
-  const off0 = camera.position.clone().sub(t0), off1 = new THREE.Vector3(0, dist * 0.8, dist * 0.6);
+  const off0 = camera.position.clone().sub(t0), off1 = low ? new THREE.Vector3(...LOW).multiplyScalar(dist) : new THREE.Vector3(0, dist * 0.8, dist * 0.6);
   if (REDUCED) ms = 1;
   anim = { t0: performance.now(), ms, step: (e) => { controls.target.lerpVectors(t0, t1, e); camera.position.copy(controls.target).add(off0.clone().lerp(off1, e)); } };
 }
+// show an area [west, south, east, north] in the part of the map that is not covered
+export function fitBounds([w, s, e, n], ms = 1400) {
+  const t = Math.tan((camera.fov * Math.PI) / 360), across = (host.clientWidth - inset) / cssH, down = (canvasH - insetB - 70) / cssH; // 70: the search box
+  const dist = Math.max(((n - s) * KM_PER_DEG_LAT * 0.8) / 2 / t / Math.max(0.2, down), ((e - w) * KX) / 2 / t / across) * 1.12;
+  flyTo((w + e) / 2, (s + n) / 2, Math.min(1100, Math.max(60, dist)), ms);
+}
+export const metresAt = (lon, lat) => (heightAt(lon, lat) / EXAG) * 1000;
 // distance that fits the whole country in the current view
 export function overview(ms = 1400) {
-  const visAspect = (host.clientWidth - inset) / (host.clientHeight || 1); // fit to the visible part, not under the sheet
+  const visAspect = (host.clientWidth - inset) / (cssH || 1); // fit to the visible part, not under the sheet
   const W = (BOX.e - BOX.w) * KX * (visAspect < 1 ? 0.98 : 1.08), hf = Math.atan(Math.tan(((camera.fov / 2) * Math.PI) / 180) * visAspect);
   flyTo(C.lon, C.lat - 0.2, Math.min(1250, Math.max(380, (W / 2 / Math.tan(hf)) * (visAspect < 1 ? 0.56 : 1))), ms);
 }
@@ -626,7 +685,7 @@ function channelPoint(ll) {
 
 function sizeOverlays(dist, height) {
   motion.uCamDist.value = dist; motion.uHeight.value = height;
-  motion.uBlend.value = .88 * THREE.MathUtils.smoothstep(dist / height, 0.08, 0.42);
+  motion.uBlend.value = .88 * THREE.MathUtils.smoothstep(dist / height, 0.04, 0.24);
   if (trace) ribbonPoint(trace[0].geometry, motion.uRevealKm.value, motion.uBlend.value, droplet.position);
   if (pathObj && fronts && motion.uFloodH.value >= 0) {
     for (const [index, front] of fronts.entries()) {
@@ -662,10 +721,16 @@ export function clearTrace() {
 
 // ---- place-name labels: ranked, shown by zoom, no overlaps (2D canvas over the WebGL view) ----
 // items: [{ ll, text, rank, pri }]  rank 0 = always shown … 4 = only when close; pri breaks ties (the capital first)
-const LABEL_MAX_DIST = [Infinity, 1400, 700, 330, 170];
+const LABEL_MAX_DIST = [Infinity, 1400, 700, 330, 105];
 export function setLabels(items) {
-  labels = items.map((l) => { const [x, z] = toXZ(...l.ll); return { ...l, x, y: heightAt(...l.ll), z }; }).sort((a, b) => a.rank - b.rank || (b.pri || 0) - (a.pri || 0));
+  labels = items.map((l) => { const [x, z] = toXZ(...l.ll); return { ...l, x, y: l.y ?? heightAt(...l.ll), z }; }).sort((a, b) => a.rank - b.rank || (b.pri || 0) - (a.pri || 0));
   labelW.clear(); labelKey = ''; dirty = true;
+}
+let keyBox = [0, 0, 0, 0]; // where the layer key covers the map, measured only when it opens, closes or moves
+export function measureKey() {
+  const k = document.getElementById('chips'), a = k?.getBoundingClientRect(), b = host?.getBoundingClientRect();
+  if (a && b) keyBox = [a.left - b.left, a.top - b.top, a.width, a.height];
+  labelKey = ''; dirty = true;
 }
 const lv = new THREE.Vector3();
 function drawLabels(dist) {
@@ -679,26 +744,31 @@ function drawLabels(dist) {
   const d = drawn.join('|'); if (labelCanvas.dataset.drawn !== d) labelCanvas.dataset.drawn = d;
 }
 // fullW: width the projection spans; w × h: the part where labels may go (on desktop the sheet covers the rest)
-function paintLabels(lctx, s, fullW, w, h, dist, maxN = 90) {
+function paintLabels(lctx, s, fullW, w, h, dist, maxN = 90, grid = true) {
   lctx.setTransform(s, 0, 0, s, 0, 0);
-  const boxes = [], drawn = [];
+  // on screen, names keep clear of the search box and of the scale and strip at the bottom
+  const boxes = grid ? [[0, 0, Math.min(w, 440), 64], [0, h - insetB - 62, 190, 62], [0, h - insetB, w, insetB], keyBox] : [], drawn = [];
   lctx.textBaseline = 'middle'; lctx.lineJoin = 'round';
   for (const l of labels) {
-    if (dist > LABEL_MAX_DIST[l.rank] || drawn.length >= maxN) continue;
+    if (dist > LABEL_MAX_DIST[l.rank] || drawn.length >= maxN || (l.kind === 'grid' && !grid)) continue;
     lv.set(l.x, l.y, l.z).project(camera);
     if (lv.z > 1) continue;
     const px = ((lv.x + 1) / 2) * fullW, py = ((1 - lv.y) / 2) * h;
     if (px < 0 || py < 0 || px > w || py > h) continue;
-    const font = l.rank === 0 ? '650 15px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : l.rank === 1 ? '600 13.5px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : l.rank === 2 ? '500 12.5px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : '500 12px Anek, "Noto Sans Devanagari", system-ui, sans-serif';
+    const peak = l.kind === 'peak', quiet = l.kind === 'grid';
+    const font = peak || quiet ? `${peak ? 600 : 500} 12.5px Anek, "Noto Sans Devanagari", system-ui, sans-serif` : l.rank === 0 ? '650 15px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : l.rank === 1 ? '600 13.5px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : l.rank === 2 ? '500 12.5px Anek, "Noto Sans Devanagari", system-ui, sans-serif' : '500 12px Anek, "Noto Sans Devanagari", system-ui, sans-serif';
     lctx.font = font;
     const key = font + l.text; let tw = labelW.get(key); if (tw == null) { tw = lctx.measureText(l.text).width; labelW.set(key, tw); }
-    const dot = l.rank !== 2, bx = px + (dot ? 6 : -tw / 2), by = py - 9, bw = tw + (dot ? 2 : 0), bh = 18;
+    const dot = l.rank !== 2 && !peak && !quiet, bx = px + (dot ? 6 : -tw / 2), by = py - (peak ? 24 : 9), bw = tw + (dot ? 2 : 0), bh = peak ? 30 : 18;
+    if (bx < 4 || bx + bw > w - 4) continue; // a name cut in half by the edge is worse than none
     if (boxes.some((b) => bx < b[0] + b[2] + 4 && bx + bw + 4 > b[0] && by < b[1] + b[3] && by + bh > b[1])) continue;
     boxes.push([bx, by, bw, bh]); drawn.push(l.text);
-    lctx.lineWidth = 3.2; lctx.strokeStyle = 'rgba(247,249,247,.92)'; lctx.fillStyle = l.rank === 2 ? '#6b6556' : '#1b2a32';
+    lctx.lineWidth = 3.2; lctx.strokeStyle = 'rgba(247,249,247,.92)'; lctx.fillStyle = l.rank === 2 || quiet ? '#6b6556' : '#1b2a32';
     if (dot) { lctx.beginPath(); lctx.arc(px, py, l.rank === 0 ? 3.2 : 2.5, 0, 7); lctx.fill(); lctx.lineWidth = 1.5; lctx.stroke(); lctx.lineWidth = 3.2; }
-    const tx = dot ? px + 7 : px - tw / 2;
-    lctx.strokeText(l.text, tx, py); lctx.fillText(l.text, tx, py);
+    // a summit: a small open triangle with its name above
+    if (peak) { lctx.beginPath(); lctx.moveTo(px, py - 5); lctx.lineTo(px + 4.6, py + 3); lctx.lineTo(px - 4.6, py + 3); lctx.closePath(); lctx.lineWidth = 3; lctx.stroke(); lctx.fill(); lctx.lineWidth = 3.2; }
+    const tx = dot ? px + 7 : px - tw / 2, ty = peak ? py - 15 : py;
+    if (!quiet) lctx.strokeText(l.text, tx, ty); lctx.fillText(l.text, tx, ty);
   }
   return drawn;
 }
@@ -901,6 +971,7 @@ export function printImage({ bounds, cw = 1000, ch = 540, k = 2, km = 'km' }) {
   renderer.setPixelRatio(k); renderer.setSize(cw, ch, false); ptUni.pr.value = k;
   for (const m of lineMats) m.resolution.set(cw, ch);
   // the close-up tiles belong to the screen view: print the even overview everywhere
+  graticule.visible = false;
   uni.fA.value = uni.fB.value = 0; for (const L of detail.layers) L.group.visible = false; if (detail.border) detail.border.visible = false;
   common.fogNear.value = scene.fog.near = dist * 3; common.fogFar.value = scene.fog.far = dist * 6;
   // rivers at full strength on paper (scenario screens fade them behind the scenario)
@@ -914,7 +985,7 @@ export function printImage({ bounds, cw = 1000, ch = 540, k = 2, km = 'km' }) {
   finally { motion.uPrint.value = 0; uni.radius.value = radius; }
   const out = document.createElement('canvas'); out.width = cw * k; out.height = ch * k;
   const c = out.getContext('2d'); c.drawImage(renderer.domElement, 0, 0);
-  paintLabels(c, k, cw, cw, ch, eq * 0.8, 140);
+  paintLabels(c, k, cw, cw, ch, eq * 0.8, 140, false);
   // scale bar (true at the centre; the view is straight down, so it holds across the map to within a few %)
   const kmPerPx = (2 * dist * ty) / ch, nice = [1, 2, 5, 10, 20, 25, 50, 100, 200].filter((v) => v / kmPerPx <= cw * 0.2).pop() || 1, bw = nice / kmPerPx;
   c.setTransform(k, 0, 0, k, 0, 0);
@@ -931,6 +1002,7 @@ export function printImage({ bounds, cw = 1000, ch = 540, k = 2, km = 'km' }) {
   // put the screen view back
   camera.position.copy(save.pos); controls.target.copy(save.tgt); camera.fov = save.fov; camera.far = save.far; camera.near = save.near; camera.updateProjectionMatrix(); renderer.setPixelRatio(save.pr); ptUni.pr.value = save.pr;
   for (const o of netObjs) o.material.opacity = netMinKm2 ? 0.35 : 0.95;
+  graticule.visible = true;
   uni.fA.value = save.fA; uni.fB.value = save.fB; detail.layers.forEach((L, i) => (L.group.visible = save.det[i] ?? true)); if (detail.border) detail.border.visible = save.bor;
   resize(); labelKey = ''; dirty = true;
   return out.toDataURL('image/jpeg', 0.9);
