@@ -186,6 +186,17 @@ export function drawLayers() {
   for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : state.layers[k] && !state.view?.hideLayers);
 }
 
+// The daily copy shows at once; if it is over an hour old, newer river and rain readings replace it when they arrive.
+let lastLive = 0;
+async function goLive() {
+  const newestAt = Date.parse(state.latest?.sources.rivers?.newest);
+  if (document.hidden || navigator.connection?.saveData || !(Date.now() - newestAt > 36e5) || Date.now() - lastLive < 6e5) return;
+  lastLive = Date.now();
+  const { readLive } = await import('./live.js');
+  await readLive(state.latest, () => { drawLayers(); state.view?.refresh?.(); });
+}
+document.addEventListener('visibilitychange', () => goLive().catch(() => {}));
+
 applyText();
 const dataP = Promise.all([fetch('data/latest.json').then((r) => r.json()), fetch('data/places.json').then((r) => r.json())])
   .then(([l, p]) => { state.latest = l; state.places = p; });
@@ -198,4 +209,5 @@ export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawL
 // no 3D map (no WebGL, or it failed to start): everything else still works, and the map area says why
 mapP.catch(() => { document.body.classList.add('nogl'); const n = document.createElement('p'); n.className = 'nogl-note'; n.dataset.t = 'noMap'; n.textContent = t('noMap'); $('#stage').append(n); });
 ready.catch(() => {});
+dataP.then(goLive).catch(() => {});
 route();

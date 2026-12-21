@@ -20,9 +20,10 @@ phones, works in both languages, and prints a clean report.
 
 ## What it does
 
-- **Latest data, copied every morning** from DHM, NEMRC and the BIPAD portal.
-  Every dataset shows how old it is, and a failed copy keeps the previous one
-  and says so.
+- **Latest data** from DHM, NEMRC, the BIPAD portal and the USGS, copied every
+  morning. If the copy is over an hour old, your browser then reads newer river
+  levels and rain straight from BIPAD. Every dataset shows how old it is, and a
+  failed copy keeps the previous one and says so.
 - **3D relief map** (three.js) of the whole country with rivers, place names,
   search by district, local level, river station or lake, and sharp close-up
   terrain when you zoom in.
@@ -38,6 +39,8 @@ phones, works in both languages, and prints a clean report.
   magnitude and fault direction, so whoever opens it sees the same result.
 - **Printable reports:** a north-up map with scale and legend, key figures, an
   arrival-time chart, and the full table, on two A4 pages.
+- **Every source credited:** the [Sources page](https://nepal-hazard-map.vercel.app/#/sources)
+  links each publisher, paper and licence.
 - **Installs like an app:** add it to the home screen from the browser menu.
 - **Works on every phone:** no WebGL? The data and scenarios still work and
   the map says why. Data can't load? A clear message and a retry button.
@@ -60,8 +63,9 @@ phones, works in both languages, and prints a clean report.
 
 | What | Source | How |
 |---|---|---|
-| River levels, rainfall | DHM (hydrology.gov.np) | BIPAD public API, copied daily |
+| River levels, rainfall | DHM (dhm.gov.np) | BIPAD public API, copied daily, then read live |
 | Earthquakes | NEMRC (seismonepal.gov.np) | BIPAD public API, copied daily |
+| Earthquakes missing from NEMRC's feed, which stopped on 22 Aug 2025 | USGS (earthquake.usgs.gov) | USGS API, copied daily |
 | Flood and GLOF reports | BIPAD (bipadportal.gov.np) | copied daily, archived by month |
 | Districts | Constitution of Nepal, Schedule 4 | `src/districts.js` |
 | Terrain | AWS Terrain Tiles (SRTM and others); Natural Earth outline | baked once by `scripts/bake-terrain.js` |
@@ -69,8 +73,8 @@ phones, works in both languages, and prints a clean report.
 | Glacial lakes | ICIMOD (2020), Table 5.6 | `scripts/data/pdgl-icimod-2020.json` → `scripts/build-lakes.js` |
 | Lake volumes | ICIMOD (2011) surveys for 3 lakes; others from Sentinel-2 water area with Huggel et al. (2002) | `scripts/lake-areas.js` → `src/lakes.js` |
 
-The methods and every assumption are listed on the site's About page and next
-to each scenario result. Third-party terms are in [NOTICE.md](NOTICE.md).
+The methods are on the site's About page, and every assumption is listed next to
+each scenario result. Sources are kept in one list, `src/sources.js`. Third-party terms are in [NOTICE.md](NOTICE.md).
 
 ## Run it yourself
 
@@ -91,7 +95,7 @@ Other commands:
 | `npm run build` | Static site in `dist/` |
 | `npm run fetch` | Copy the official data now (needs internet) |
 | `npm run wasm` | Rebuild the Rust → WebAssembly engine (needs Rust with `wasm32-unknown-unknown`) |
-| `node e2e/check.mjs <url>` | Browser checks in both languages, phone and desktop (needs Playwright) |
+| `node e2e/check.mjs <url> [part …]` | Browser checks in both languages, phone and desktop (needs Playwright); the parts can run side by side |
 | `node bench/perf.mjs` | Mid-range phone benchmark; results in [bench/RESULTS.md](bench/RESULTS.md) |
 
 The site is fully static, so any static host works. The live site is on

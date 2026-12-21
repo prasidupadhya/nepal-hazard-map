@@ -2,25 +2,27 @@
 // A failed source keeps its previous copy and records the error, so the site
 // shows growing age instead of going blank.
 import fs from 'node:fs';
-import { QC, parseRivers, parseRain, parseQuakes, parseIncidents, newest, mergeById } from '../src/parse.js';
+import { BIPAD, QC, parseRivers, parseRain, parseQuakes, parseUsgs, oneQuakeList, parseIncidents, newest, mergeById } from '../src/parse.js';
 import { PROVINCES } from '../src/districts.js';
 import { LAKES } from '../src/lakes.js';
+import { BOX } from '../src/grid.js';
 
 const OUT = new URL('../public/data/', import.meta.url).pathname;
-const B = 'https://bipadportal.gov.np/api/v1/';
+// NEMRC's feed stopped on 22 Aug 2025; USGS covers the time since (duplicates are dropped if NEMRC resumes)
+const USGS = `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&orderby=time&starttime=2025-08-22&minlatitude=${BOX.s}&maxlatitude=${BOX.n}&minlongitude=${BOX.w}&maxlongitude=${BOX.e}`;
 const HAZ = { flood: 11, glof: 26, inundation: 28, earthquake: 8 };
 const BIPAD_ALIAS = { Dhanusha: 'Dhanusa', Tanahun: 'Tanahu', Kapilvastu: 'Kapilbastu',
   'Nawalparasi (East of Bardaghat Susta)': 'Nawalparasi East', 'Nawalparasi (West of Bardaghat Susta)': 'Nawalparasi West',
   'Rukum (East)': 'Rukum East', 'Rukum (West)': 'Rukum West' };
 
-async function get(path, tries = 4) {
+async function get(path, key = 'results', tries = 4) {
   for (let i = 1; ; i++) {
     try {
-      const res = await fetch(B + path, { signal: AbortSignal.timeout(60000), headers: { accept: 'application/json' } });
+      const res = await fetch(path.startsWith('https:') ? path : BIPAD.api + path, { signal: AbortSignal.timeout(60000), headers: { accept: 'application/json' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const j = await res.json();
-      if (!Array.isArray(j.results)) throw new Error('unexpected response shape');
-      return j.results;
+      if (!Array.isArray(j[key])) throw new Error('unexpected response shape');
+      return j[key];
     } catch (e) {
       if (i >= tries) throw e;
       await new Promise((r) => setTimeout(r, 2000 * 2 ** i));
@@ -49,10 +51,10 @@ async function source(key, origin, expectH, fn) {
   }
 }
 
-await source('rivers', 'DHM via BIPAD', 3, async () => parseRivers(await get('river/?format=json&limit=500&ordering=-id')));
-await source('rain', 'DHM via BIPAD', 3, async () => parseRain(await get('rain/?format=json&limit=800&ordering=-measured_on')));
-await source('quakes', 'NEMRC via BIPAD', null, async () => parseQuakes(await get('earthquake/?format=json&limit=300&ordering=-event_on')));
-await source('incidents', 'BIPAD', 48, async () => {
+await source('rivers', 'DHM via BIPAD', 3, async () => parseRivers(await get(BIPAD.rivers)));
+await source('rain', 'DHM via BIPAD', 3, async () => parseRain(await get(BIPAD.rain)));
+await source('quakes', 'NEMRC via BIPAD, USGS', null, async () => oneQuakeList([...parseQuakes(await get('earthquake/?format=json&limit=300&ordering=-event_on')), ...parseUsgs(await get(USGS, 'features'))]));
+await source('incidents', 'BIPAD', null, async () => {
   const lists = [];
   for (const id of Object.values(HAZ)) lists.push(parseIncidents(await get(`incident/?format=json&limit=300&ordering=-incident_on&hazard=${id}`)));
   return mergeById([], lists.flat());
@@ -73,7 +75,7 @@ for (const kind of ['quakes', 'incidents']) for (const x of latest[kind]) ((byMo
 const index = read('archive/index.json', { months: {} });
 for (const [m, v] of Object.entries(byMonth)) {
   const old = read(`archive/${m}.json`, { quakes: [], incidents: [] });
-  const merged = { quakes: mergeById(old.quakes, v.quakes || []), incidents: mergeById(old.incidents, v.incidents || []) };
+  const merged = { quakes: oneQuakeList(mergeById(old.quakes, v.quakes || [])), incidents: mergeById(old.incidents, v.incidents || []) };
   write(`archive/${m}.json`, merged);
   index.months[m] = { quakes: merged.quakes.length, incidents: merged.incidents.length };
 }

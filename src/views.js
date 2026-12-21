@@ -3,7 +3,6 @@ import { freshness } from './age.js';
 import { map } from './map.js';
 import { MMI_COLORS } from './colors.js';
 import { state, dataReady, mapReady, showChips, LAYER_COLOR, LAKE_RANK_COLOR, SCENARIO } from './main.js';
-import { PROVINCES } from './districts.js';
 import { ROUTE, D8, BOX } from './grid.js';
 import { makeRouteLoader } from './route-tiles.js';
 import * as js from './scenario.js';
@@ -33,12 +32,19 @@ function wireShare(root) {
   b.onclick = async () => {
     const url = location.href;
     if (navigator.share && phone()) { try { await navigator.share({ title: document.title, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    try { await navigator.clipboard.writeText(url); b.textContent = t('copied'); setTimeout(() => (b.textContent = t('share')), 2000); }
+    try { await navigator.clipboard.writeText(url); b.textContent = t('linkCopied'); setTimeout(() => (b.textContent = t('share')), 2000); }
     catch { b.insertAdjacentHTML('afterend', `<input class="sharelink" readonly value="${esc(url)}" aria-label="${t('share')}">`); b.nextElementSibling.select(); }
   };
 }
 
 // ---------- shared bits ----------
+// a download failed: say so in place and offer to try again
+function showFail(el, again) {
+  el.innerHTML = `<div role="alert"><p class="note">${t('loadFail')}. ${t('loadFailHelp')}</p><p><button class="btn ghost" type="button">${t('retry')}</button></p></div>`;
+  el.querySelector('button').onclick = again;
+}
+// NEMRC's feed can stop for months: say when it did, and that later rows are from the USGS
+const quakeNote = () => { const q = state.latest.quakes, n = q.find((x) => !x.src); return n && q[0].src ? tf('quakeUsgsNote', day(n.at)) : t('quakeAgeNote'); };
 // The "edition" block: how old every dataset is, like the edition note on a survey sheet.
 function feedCards() {
   const S = state.latest.sources, now = Date.now();
@@ -46,9 +52,9 @@ function feedCards() {
     const s = S[k] || {}, f = s.expect_h ? freshness(s.newest, s.expect_h, now) : 'none';
     const state2 = s.ok === false ? `<span class="state err">${t('failed')}</span>` : s.expect_h ? `<span class="state ${f}">${t(f)}</span>` : '';
     return `<div><dt>${t('feeds.' + k)}</dt><dd class="age">${age(s.newest, now)}</dd>
-      <div class="meta">${state2}<span>${t('newest')} ${when(s.newest)}</span><span>${esc(t('origin.' + s.origin))}</span></div>
-      ${s.expect_h ? '' : `<div class="meta">${t('quakeAgeNote')}</div>`}</div>`;
-  }).join('')}</dl><p class="note">${t('edNote')} ${t('copied')}: ${when(S.rivers?.fetched_at)}</p>`;
+      <dd class="meta">${state2}<span>${t('newest')} ${when(s.newest)}</span><span>${esc(t('origin.' + s.origin))}</span>${s.live_at ? `<span>${t('live')}</span>` : ''}</dd>
+      ${k === 'quakes' ? `<dd class="meta">${quakeNote()}</dd>` : ''}</div>`;
+  }).join('')}</dl><p class="note">${tf('edNote', when(S.rivers?.fetched_at))}</p>`;
 }
 const arrow = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const fill = (r) => r.style.setProperty('--fill', ((r.value - r.min) / (r.max - r.min || 1)) * 100 + '%');
@@ -60,7 +66,7 @@ const mmiBand = (lo, hi) => { const a = Math.round(lo), b = Math.round(hi); retu
 const mmiWord = (m) => { const k = [10, 9, 8, 7, 6, 5, 4, 2].find((x) => Math.round(m) >= x); return t('quake.mmi.' + k); };
 function legend() {
   const L = document.getElementById('legend');
-  L.innerHTML = `<span>${t('quake.legend')}</span><div class="bar">${[3, 4, 5, 6, 7, 8, 9, 10].map((m) => `<i style="background:${MMI_COLORS[m]}"></i>`).join('')}</div><div class="ticks"><span>III</span><span>V</span><span>VII</span><span>X</span></div>`;
+  L.innerHTML = `<span>${t('quake.legend')}</span><div class="bar">${[3, 4, 5, 6, 7, 8, 9, 10].map((m) => `<i style="background:${MMI_COLORS[m]}"></i>`).join('')}</div><div class="ticks">${[3, 4, 5, 6, 7, 8, 9, 10].map((m) => `<span>${[3, 5, 7, 10].includes(m) ? ROMAN[m] : ''}</span>`).join('')}</div>`;
   L.hidden = false;
 }
 const hudEl = () => document.getElementById('hud');
@@ -135,9 +141,10 @@ async function tilePixels(url) {
   return { w, h, rgb: data };
 }
 const loadTiles = makeRouteLoader((tx, ty) => tilePixels(`terrain/route/${tx}_${ty}.png`), () => fetch('terrain/route/index.json').then((r) => r.json()));
+let wasmTiles = 0; // how many tiles the WebAssembly copy of the grid holds
 async function routeFor(ll) {
-  const [{ grid, added }, w] = await Promise.all([loadTiles(...ll), engine()]);
-  if (w && added) w.setRoute(grid);
+  const [{ grid, loaded }, w] = await Promise.all([loadTiles(...ll), engine()]);
+  if (w && loaded !== wasmTiles) { w.setRoute(grid); wasmTiles = loaded; }
   return grid;
 }
 
@@ -178,7 +185,8 @@ function lakesThrough(cell) {
 }
 async function traceRiver(el, ll, live) {
   el.innerHTML = `<div class="callout"><p class="note">${t('loading')}</p></div>`;
-  const grid = await routeFor(ll); await lakesReady; if (!live()) return;
+  let grid; try { grid = await routeFor(ll); } catch { if (live()) showFail(el, () => traceRiver(el, ll, live)); return; }
+  await lakesReady; if (!live()) return;
   const path = js.tracePath(grid, ...ll); // follows the river to where it leaves Nepal
   const cell = Math.floor((30.5 - ll[1]) / ROUTE.step) * ROUTE.nx + Math.floor((ll[0] - 79.9) / ROUTE.step);
   // a gauge counts only if its nearest mapped river cell lies on this path (gauges just up a tributary do not)
@@ -210,19 +218,22 @@ async function traceRiver(el, ll, live) {
 }
 
 // ---------- MAP ----------
+function nowBlock() {
+  const high = state.latest.rivers.filter(isHigh);
+  return `${feedCards()}<h2>${t('aboveWarn')}</h2>
+    ${high.length ? `<ul class="list">${high.map(riverRow).join('')}</ul>` : `<p class="note">${t('noneAbove')}</p>`}`;
+}
 const mapView = {
   async enter(el, live) {
     el.innerHTML = `<h1>${t('title')}</h1><p class="lead">${t('loading')}</p>`;
     await dataReady; if (!live()) return;
     showChips(true); map.clearPath(); map.clearShaking();
-    const L = state.latest, high = L.rivers.filter((r) => r.status && r.status !== 'BELOW WARNING LEVEL');
     // the tapped item comes first: on a phone the panel starts right under the map, so it is seen at once
     el.innerHTML = `<div id="sel"></div><h1>${t('title')}</h1><p class="lead">${t('mapLead')} ${t('river.tap')}</p>
-      ${feedCards()}
-      <h2>${t('aboveWarn')}</h2>
-      ${high.length ? `<ul class="list">${high.map(riverRow).join('')}</ul>` : `<p class="note">${t('noneAbove')}</p>`}
-      <nav class="actions noprint"><a href="#/glof">${t('tryGlof')}${arrow}</a><a href="#/quake">${t('tryQuake')}${arrow}</a><a href="#/data">${t('allData')}${arrow}</a></nav>`;
+      <div id="now">${nowBlock()}</div>
+      <nav class="actions noprint"><a href="#/glof">${t('tryGlof')}${arrow}</a><a href="#/quake">${t('tryQuake')}${arrow}</a><a href="#/data">${t('allData')}${arrow}</a><a href="#/sources">${t('allSources')}${arrow}</a></nav>`;
   },
+  refresh() { const el = document.getElementById('now'); if (el) el.innerHTML = nowBlock(); },
   onPick({ layer, item, ground }, live = () => true) {
     const el = document.getElementById('sel'); if (!el) return;
     // phones: the details open at the top of the sheet, so bring the sheet back up if it was scrolled
@@ -248,12 +259,16 @@ const mapView = {
   },
   leave() { RT = null; map.clearTrace(); map.hideMarker(); },
 };
+const isHigh = (r) => !!r.status && r.status !== 'BELOW WARNING LEVEL';
+const isRated = (r) => r.warn != null || r.danger != null;
+// BIPAD calls a gauge "below warning" even when no warning level exists for it: never repeat that as an all-clear
+const statusText = (r) => (isHigh(r) || isRated(r) ? t('status.' + r.status) : t('glance.noLevels'));
 const lvlClass = (r) => (r.status === 'DANGER LEVEL' ? 'lvl-danger' : r.status === 'WARNING LEVEL' ? 'lvl-warn' : '');
-const riverRow = (r) => `<li><span>${esc(r.name)}</span><span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span><span class="sub"><span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span><span>${t('warn')} ${num(r.warn, 1)} ${t('m')}</span>${r.danger != null ? `<span>${t('danger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}<span>${age(r.at)}</span></span></li>`;
+const riverRow = (r) => `<li><span>${esc(r.name)}</span><span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span><span class="sub"><span class="${lvlClass(r)}">${esc(statusText(r))}</span>${r.warn != null ? `<span>${t('warn')} ${num(r.warn, 1)} ${t('m')}</span>` : ''}${r.danger != null ? `<span>${t('danger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}<span>${age(r.at)}</span></span></li>`;
 const fields = (rows) => `<dl>${rows.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-const riverCard = (r) => `<h3>${esc(r.name)}</h3>${fields([[t('level'), `<b class="${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</b>`], [t('status2'), `<span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span>`], r.trend && [t('trendL'), esc(t('trend.' + r.trend))], r.warn != null && [t('warn'), `${num(r.warn, 1)} ${t('m')}`], r.danger != null && [t('danger'), `${num(r.danger, 1)} ${t('m')}`], [t('newest'), `${when(r.at)}, ${age(r.at)}`], [t('source'), t('origin.DHM via BIPAD')]])}`;
+const riverCard = (r) => `<h3>${esc(r.name)}</h3>${fields([[t('level'), `<b class="${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</b>`], [t('status2'), `<span class="${lvlClass(r)}">${esc(statusText(r))}</span>`], r.trend && [t('trendL'), esc(t('trend.' + r.trend))], r.warn != null && [t('warn'), `${num(r.warn, 1)} ${t('m')}`], r.danger != null && [t('danger'), `${num(r.danger, 1)} ${t('m')}`], [t('newest'), `${when(r.at)}, ${age(r.at)}`], [t('source'), t('origin.DHM via BIPAD')]])}`;
 const rainCard = (r) => `<h3>${esc(r.name)}</h3>${fields([[t('rain1'), `<b>${num(r.h1, 1)} ${t('mm')}</b>`], [t('rain24'), `<b>${num(r.h24, 1)} ${t('mm')}</b>`], [t('newest'), `${when(r.at)}, ${age(r.at)}`], [t('source'), t('origin.DHM via BIPAD')]])}`;
-const quakeCard = (q) => `<h3>${esc(q.place)}</h3>${fields([[t('mag'), `<b>${num(q.mag, 1)}</b>`], [t('newest'), `${when(q.at)}, ${age(q.at)}`], [t('source'), t('origin.NEMRC via BIPAD')]])}`;
+const quakeCard = (q) => `<h3>${esc(q.place)}</h3>${fields([[t('mag'), `<b>${num(q.mag, 1)}</b>`], [t('newest'), `${when(q.at)}, ${age(q.at)}`], [t('source'), t('origin.' + (q.src || 'NEMRC via BIPAD'))]])}`;
 const incidentCard = (i) => `<h3>${esc(lang === 'ne' && i.titleNe ? i.titleNe : i.title)}</h3>${fields([[t('status2'), t('hazard.' + i.hazard) + (i.verified ? `, ${t('verified')}` : '')], [t('newest'), `${when(i.at)}, ${age(i.at)}`], [t('source'), 'BIPAD']])}`;
 
 // ---------- DATA ----------
@@ -263,44 +278,46 @@ const BASIN_NE = { Koshi: 'कोशी', Narayani: 'नारायणी', Kar
 const basinOf = (r) => { const b = (r.basin || '').replace(/\s+basin$/i, '').trim(), k = Object.keys(BASIN_NE).find((x) => x.toLowerCase() === b.toLowerCase()); return k || null; };
 // a gauge bar: level against the warning (and danger) marks
 function gauge(r) {
-  if (r.warn == null && r.danger == null) return ''; // nothing to compare against: no bar
+  if (!isRated(r)) return ''; // nothing to compare against: no bar
   const top = (r.danger ?? (r.warn ?? 1) * 1.25) * 1.15, pc = (v) => Math.max(0, Math.min(100, (v / top) * 100)).toFixed(1);
   return `<span class="gauge ${lvlClass(r)}" aria-hidden="true"><i style="width:${pc(r.level ?? 0)}%"></i>${r.warn != null ? `<b class="w" style="left:${pc(r.warn)}%"></b>` : ''}${r.danger != null ? `<b class="d" style="left:${pc(r.danger)}%"></b>` : ''}</span>`;
 }
-const gaugeRow = (r) => `<li class="g"><span>${esc(r.name)}</span><span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span>${gauge(r)}<span class="sub">${r.status !== 'BELOW WARNING LEVEL' ? `<span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span>` : ''}${r.warn != null ? `<span>${t('glance.ofWarn')} ${num(r.warn, 1)} ${t('m')}</span>` : ''}${r.danger != null ? `<span>${t('glance.ofDanger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}${r.warn == null && r.danger == null ? `<span>${t('glance.noLevels')}</span>` : ''}</span></li>`;
+const gaugeRow = (r) => `<li class="g"><span>${esc(r.name)}</span><span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span>${gauge(r)}<span class="sub">${isHigh(r) ? `<span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span>` : ''}${r.warn != null ? `<span>${t('glance.ofWarn')} ${num(r.warn, 1)} ${t('m')}</span>` : ''}${r.danger != null ? `<span>${t('glance.ofDanger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}${isRated(r) ? '' : `<span>${t('glance.noLevels')}</span>`}${Date.parse(state.latest.sources.rivers.newest) - Date.parse(r.at) > 6 * 36e5 ? `<span class="lvl-warn">${age(r.at)}</span>` : ''}</span></li>`;
 // fixed scale so a drizzle never looks like a downpour: 100 mm in 24 h fills the bar (or the day's maximum, if higher)
 const rainRow = (max) => (r) => `<li class="g"><span>${esc(r.name)}</span><span class="val">${num(r.h24, 1)} ${t('mm')}</span><span class="gauge rain" aria-hidden="true"><i style="width:${((r.h24 / Math.max(100, max)) * 100).toFixed(1)}%"></i></span>${r.h1 > 0 ? `<span class="sub"><span>${t('rain1')} ${num(r.h1, 1)} ${t('mm')}</span></span>` : ''}</li>`;
-const quakeRow = (q) => `<li><span>${esc(q.place)}</span><span class="tag">M ${num(q.mag, 1)}</span><span class="sub"><span>${when(q.at)}</span></span></li>`;
+const quakeRow = (q) => `<li><span>${esc(q.place)}</span><span class="tag">M ${num(q.mag, 1)}</span><span class="sub"><span>${when(q.at)}</span>${q.src ? `<span>${esc(q.src)}</span>` : ''}</span></li>`;
 // BIPAD sometimes files the same place and date twice: show one row with the number of reports
 const incidentRow = (i) => `<li data-n="${i.n || 1}"><span>${esc(lang === 'ne' && i.titleNe ? i.titleNe : i.title)}</span><span class="tag">${t('hazard.' + i.hazard)}</span><span class="sub"><span>${/T00:00:00/.test(i.at) ? day(i.at) : when(i.at)}</span>${i.n > 1 ? `<span>${tf('glance.reports', num(i.n))}</span>` : ''}</span></li>`;
 function mergeSame(rows) { const out = [], seen = new Map(); for (const x of rows) { const k = `${x.hazard}|${x.title}|${x.at}`; if (seen.has(k)) seen.get(k).n++; else { const y = { ...x, n: 1 }; seen.set(k, y); out.push(y); } } return out; }
 const byMonth = (rows, fmt) => { let out = '', cur = null; for (const x of rows) { const m = x.at.slice(0, 7); if (m !== cur) { out += `${cur ? '</ul>' : ''}<h3 class="month">${monthYear(x.at)}</h3><ul class="list">`; cur = m; } out += fmt(x); } return out + (cur ? '</ul>' : ''); };
 
 function glance() {
-  const L = state.latest, now = Date.now(), alerts = L.rivers.filter((r) => r.status && r.status !== 'BELOW WARNING LEVEL');
+  const L = state.latest, now = Date.now(), alerts = L.rivers.filter(isHigh), unrated = L.rivers.filter((r) => !isHigh(r) && !isRated(r)).length;
   const wet = L.rain.filter((r) => r.h24 > 0).sort((a, b) => b.h24 - a.h24), dry = L.rain.length - wet.length, q = L.quakes[0];
   const recent = L.incidents.filter((i) => now - Date.parse(i.at) < 30 * 864e5).length;
   const row = (cls, k, text) => `<li class="${cls}"><span class="k">${t('glance.' + k)}</span><span>${text}</span></li>`;
   return `<section class="glance" aria-labelledby="gl-h"><h2 id="gl-h">${t('glance.h')}</h2><ul>
-    ${row(alerts.some((r) => r.status === 'DANGER LEVEL') ? 'danger' : alerts.length ? 'warn' : 'ok', 'rivers', alerts.length ? `${tf('glance.someAbove', num(alerts.length))} ${alerts.map((r) => esc(r.name)).join(', ')}` : tf('glance.allBelow', num(L.rivers.length)))}
+    ${row(alerts.some((r) => r.status === 'DANGER LEVEL') ? 'danger' : alerts.length ? 'warn' : 'ok', 'rivers', alerts.length ? `${tf('glance.someAbove', num(alerts.length))} ${alerts.map((r) => esc(r.name)).join(', ')}` : `${tf('glance.allBelow', num(L.rivers.length - unrated))}${unrated ? ' ' + tf('glance.unrated', num(unrated)) : ''}`)}
     ${row('', 'rain', wet.length ? `${tf('glance.wettest', num(wet[0].h24, 1), esc(wet[0].name))} ${tf('glance.dry', num(dry), num(L.rain.length))}` : t('glance.noRain'))}
     ${q ? row('', 'quakes', tf('glance.lastQuake', num(q.mag, 1), esc(q.place), age(q.at, now))) : ''}
     ${L.incidents[0] ? row('', 'incidents', tf('glance.lastReport', age(L.incidents[0].at, now), num(recent))) : ''}
   </ul></section>`;
 }
 
+const feedline = (tab) => { const S = state.latest.sources[tab] || {}; return `${S.ok === false ? `<span class="state err">${t('failed')}</span> ` : ''}${tf('glance.updated', age(S.newest), esc(t('origin.' + S.origin)))}${tab === 'quakes' ? ` ${quakeNote()}` : ''}`; };
+const getJSON = async (url) => { const res = await fetch(url); if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); };
 const dataView = {
   full: true,
   async enter(el, live) {
     el.innerHTML = `<h1>${t('nav.data')}</h1><p class="lead">${t('loading')}</p>`;
     await dataReady; if (!live()) return;
-    const tab = location.hash.split('/')[2] || 'rivers', L = state.latest, S = L.sources[tab] || {};
+    const tab = ['rivers', 'rain', 'quakes', 'incidents'].find((k) => k === location.hash.split('/')[2]) || 'rivers', L = state.latest;
     const counts = { rivers: L.rivers.length, rain: L.rain.length, quakes: L.quakes.length, incidents: L.incidents.length };
     const on = Object.keys(state.layers).filter((k) => state.layers[k]);
     el.innerHTML = `<h1>${t('nav.data')}</h1>${report({ kicker: t('rp.kData'), title: t('nav.data'), scenario: false, caption: t('rp.mapData'), sub: `${t('rp.dataAsOf')}: ${when(L.sources.rivers?.fetched_at)}`,
-      legend: on.map((k) => `${swatch(k === 'network' ? 'line' : 'dot', LAYER_COLOR[k])}${t('layers.' + k)}`).join('') })}${glance()}
+      legend: on.map((k) => `${swatch(k === 'network' ? 'line' : 'dot', LAYER_COLOR[k])}${t('layers.' + k)}`).join('') })}<div id="glance">${glance()}</div>
       <div class="tabs" role="tablist">${['rivers', 'rain', 'quakes', 'incidents'].map((k) => `<button role="tab" aria-selected="${k === tab}" data-k="${k}">${t('feeds.' + k)} <span class="count">${num(counts[k])}</span></button>`).join('')}</div>
-      <p class="feedline">${S.ok === false ? `<span class="state err">${t('failed')}</span> ` : ''}${tf('glance.updated', age(S.newest), esc(t('origin.' + S.origin)))}${S.expect_h ? '' : ` ${t('quakeAgeNote')}`}</p>
+      <p class="feedline">${feedline(tab)}</p>
       <input class="filter" type="search" placeholder="${t('filter')}" aria-label="${t('filter')}">
       <div id="rows"></div><p class="row noprint" id="more"></p>
       <p class="noprint"><button class="btn ghost" type="button" id="pr">${t('print')}</button></p>`;
@@ -312,39 +329,57 @@ const dataView = {
     const draw = () => {
       const q = filter.value.trim().toLowerCase(), rows = all.filter((x) => match(x, q));
       if (tab === 'rivers') {
-        const alerts = rows.filter((r) => r.status && r.status !== 'BELOW WARNING LEVEL'), rest = rows.filter((r) => !alerts.includes(r));
+        const alerts = rows.filter(isHigh), rest = rows.filter((r) => !alerts.includes(r));
         if (q) { box.innerHTML = `<ul class="list">${rows.map(gaugeRow).join('')}</ul>`; return; } // searching: one flat list
         const groups = {}; for (const r of rest) (groups[basinOf(r) || ''] ??= []).push(r);
         const names = Object.keys(groups).sort((a, b) => (!a) - (!b) || groups[b].length - groups[a].length);
         box.innerHTML = `${alerts.length ? `<h3 class="month">${t('glance.alerts')}</h3><ul class="list">${alerts.map(gaugeRow).join('')}</ul>` : ''}
           <p class="note">${t('glance.basinsNote')}</p>
-          ${names.map((b) => `<details class="group"><summary><span>${b ? esc(lang === 'ne' ? BASIN_NE[b] : b) : t('glance.other')}</span><span class="count">${tf('glance.gauges', num(groups[b].length))}</span></summary><ul class="list">${groups[b].map(gaugeRow).join('')}</ul></details>`).join('')}`;
+          ${names.map((b) => `<details class="group" data-g="${esc(b)}"><summary><span>${b ? esc(lang === 'ne' ? BASIN_NE[b] : b) : t('glance.other')}</span><span class="count">${tf('glance.gauges', num(groups[b].length))}</span></summary><ul class="list">${groups[b].map(gaugeRow).join('')}</ul></details>`).join('')}`;
       } else if (tab === 'rain') {
         const wet = rows.filter((r) => r.h24 > 0).sort((a, b) => b.h24 - a.h24), dry = rows.filter((r) => !(r.h24 > 0)), row = rainRow(wet[0]?.h24 || 0);
-        box.innerHTML = `<ul class="list">${wet.map(row).join('')}</ul>${dry.length ? `<details class="group"${q ? ' open' : ''}><summary><span>${tf('glance.noRainList', num(dry.length))}</span></summary><ul class="list">${dry.map(row).join('')}</ul></details>` : ''}`;
+        box.innerHTML = `<ul class="list">${wet.map(row).join('')}</ul>${dry.length ? `<details class="group" data-g="dry"${q ? ' open' : ''}><summary><span>${tf('glance.noRainList', num(dry.length))}</span></summary><ul class="list">${dry.map(row).join('')}</ul></details>` : ''}`;
       } else box.innerHTML = tab === 'quakes' ? byMonth(rows, quakeRow) : byMonth(mergeSame(rows), incidentRow);
     };
     filter.oninput = draw; draw();
+    // newer readings arrived: update the text and the list, but leave open basins and the filter as they are
+    this.refresh = () => {
+      el.querySelector('#glance').innerHTML = glance(); el.querySelector('.feedline').innerHTML = feedline(tab);
+      if (tab !== 'rivers' && tab !== 'rain') return;
+      const open = [...box.querySelectorAll('details[open]')].map((d) => d.dataset.g);
+      all = L[tab].slice(); draw();
+      box.querySelectorAll('details').forEach((d) => { if (open.includes(d.dataset.g)) d.open = true; });
+    };
     if (tab === 'quakes' || tab === 'incidents') {
       const more = el.querySelector('#more');
-      archiveMonths ??= fetch('data/archive/index.json').then((r) => r.json()).then((j) => Object.entries(j.months).sort((a, b) => (a[0] < b[0] ? 1 : -1)));
-      const months = await archiveMonths; if (!live()) return;
       const oldest = all.length ? all.at(-1).at.slice(0, 7) : '9999';
-      let mi = months.findIndex(([m]) => m <= oldest); // include the boundary month: it can hold older rows too (dedupe by id below)
-      const btn = () => { more.innerHTML = mi >= 0 && mi < months.length ? `<button class="btn ghost" type="button">${t('loadOlder')}</button>` : `<span class="note">${t('noOlder')}</span>`; };
+      let months = null, mi = 0;
+      const loadIndex = async () => {
+        archiveMonths ??= getJSON('data/archive/index.json').then((j) => Object.entries(j.months).sort((a, b) => (a[0] < b[0] ? 1 : -1))).catch((e) => { archiveMonths = null; throw e; });
+        months = await archiveMonths; mi = months.findIndex(([m]) => m <= oldest);
+        // the boundary month can hold older rows too (deduped by id below), unless they are all listed already
+        if (mi >= 0 && all.filter((x) => x.at.startsWith(months[mi][0])).length >= months[mi][1][tab]) mi++;
+      };
+      const btn = () => { more.innerHTML = mi >= 0 && months.slice(mi).some(([, n]) => n[tab] > 0) ? `<button class="btn ghost" type="button">${t('loadOlder')}</button>` : `<span class="note">${t('noOlder')}</span>`; };
+      const failed = () => { more.innerHTML = `<span class="note" role="alert">${t('loadFail')}.</span> <button class="btn ghost" type="button">${t('retry')}</button>`; };
       more.onclick = async (e) => {
         if (!e.target.closest('button')) return;
         more.innerHTML = `<span class="note">${t('loading')}</span>`;
-        // the index knows each month's row count: pick enough months for 20+ rows, fetch them in parallel
-        const pick = []; let n = 0;
-        while (mi >= 0 && mi < months.length && n < 20) { if (months[mi][1][tab] > 0) { pick.push(months[mi][0]); n += months[mi][1][tab]; } mi++; }
-        const got = await Promise.all(pick.map((m) => fetch(`data/archive/${m}.json`).then((r) => r.json())));
+        let from = mi, got;
+        try {
+          if (!months) { await loadIndex(); from = mi; }
+          // the index knows each month's row count: pick enough months for 20+ rows, fetch them in parallel
+          const pick = []; let n = 0;
+          while (mi >= 0 && mi < months.length && n < 20) { if (months[mi][1][tab] > 0) { pick.push(months[mi][0]); n += months[mi][1][tab]; } mi++; }
+          got = await Promise.all(pick.map((m) => getJSON(`data/archive/${m}.json`)));
+        } catch { mi = from; failed(); return; } // the same months are asked for again on retry
         const have = new Set(all.map((x) => x.id));
         for (const g of got) for (const x of g[tab]) if (!have.has(x.id)) { have.add(x.id); all.push(x); }
         all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id - a.id);
         draw(); btn();
       };
-      btn();
+      try { await loadIndex(); } catch { if (live()) failed(); return; }
+      if (live()) btn();
     }
   },
 };
@@ -384,14 +419,14 @@ const glofView = {
         : G.lake.frozen ? t('lake.frozenNote')
         : G.lake.volSrc === 'area' ? (lang === 'ne' ? 'पूर्वनिर्धारित दायरा: स्याटेलाइटबाट नापिएको क्षेत्रफलबाट अनुमान (Huggel र अन्य २००२) को ०.७ देखि १.५ गुणा। आफू चाहे बदल्न सक्नुहुन्छ।' : 'Default range: 0.7 to 1.5 times the estimate from the satellite-measured area (Huggel et al. 2002). You can change it.') + (G.lake.area > 2 ? ' ' + t('lake.bigNote') : '') : t('lake.volNone');
     };
-    G.select = (l) => { G.lake = l; G.vol = l.vol ? l.vol.slice() : null; showLake(); syncLink(); map.setMarker(l.ll, LAKE_RANK_COLOR[l.rank]); map.flyTo(...l.ll, 200); routeFor(l.ll); };
+    G.select = (l) => { G.lake = l; G.vol = l.vol ? l.vol.slice() : null; showLake(); syncLink(); map.setMarker(l.ll, LAKE_RANK_COLOR[l.rank]); map.flyTo(...l.ll, 200); routeFor(l.ll).catch(() => {}); };
     sel.onchange = () => G.select(LAKES.find((x) => x.id === sel.value));
     el.querySelector('#run').onclick = () => {
       if (!(+v0.value > 0) || !(+v1.value > 0)) { el.querySelector('#volnote').textContent = t('lake.needVol'); v0.focus(); return; }
       const a = Math.max(0.1, +v0.value), b = Math.max(a, +v1.value); G.vol = [a, b]; v0.value = a; v1.value = b; syncLink(); run(el, live);
     };
     showLake(); syncLink();
-    routeFor(G.lake.ll);
+    routeFor(G.lake.ll).catch(() => {}); // early start; a failure shows when the scenario runs
     await dataReady; if (!live()) return;
     if (linked && G.vol && !G.res) { run(el, live); return; }
     if (G.res) showResult(el);
@@ -429,7 +464,8 @@ const syncFronts = () => map.setFronts(frontAt(0), frontAt(1));
 async function run(el, live) {
   const shown = mapIntoView(); // scroll up to the map while the flood is computed
   const out = el.querySelector('#out'); out.innerHTML = `<p class="note">${t('loading')}</p>`;
-  const r = await routeFor(G.lake.ll), w = await engine(); await dataReady; if (!live()) return;
+  let r; try { r = await routeFor(G.lake.ll); } catch { if (live()) showFail(out, () => run(el, live)); return; }
+  const w = await engine(); await dataReady; if (!live()) return;
   G.res = w ? w.glof(...G.lake.ll, G.vol) : js.glof(js.tracePath(r, ...G.lake.ll), G.vol);
   G.t = 0; G.playing = false; G.last = 0;
   showResult(el);
@@ -592,7 +628,7 @@ function renderQuakeTable() {
     <section class="rp-groups print-only"><h2>${t('rp.groups')}</h2>${groups.map((g) => `<div class="rp-group"><h3>${swatch('dot', MMI_COLORS[g.k])}${ROMAN[g.k]} · ${t('quake.mmi.' + [10, 9, 8, 7, 6, 5, 4, 2].find((x) => g.k >= x))} <small>${t('rp.band')} ${ROMAN[g.lo]}–${ROMAN[g.hi]} · ${num(g.ds.length)}</small></h3>
       <p>${g.ds.map((d) => esc(name(d))).sort((a, b) => a.localeCompare(b, lang)).join(' · ')}</p></div>`).join('')}</section>
     <h2 class="noprint">${t('quake.result')}</h2>
-    <table class="noprint"><thead><tr><th>${t('quake.district')}</th><th>${t('quake.band')}</th><th></th></tr></thead><tbody>
+    <table class="noprint"><thead><tr><th>${t('quake.district')}</th><th>${t('quake.band')}</th><th>${t('quake.middle')}</th></tr></thead><tbody>
     ${dist.map(({ d, b }) => `<tr><td>${esc(name(d))}</td><td class="n">${mmiBand(b[0], b[2])}</td><td>${mmiWord(b[1])}</td></tr>`).join('')}</tbody></table>
     <h3>${t('assumptions')}</h3><ul class="note"><li>${A.model}</li><li>${A.rupture}: ${num(js.ruptureKm(Q.M))} ${t('km')}</li><li>±${A.spread} ${lang === 'ne' ? 'तीव्रता तह अनिश्चितता (अनुमानित)' : 'intensity level model spread (assumed)'}; ${lang === 'ne' ? 'माटो र उपत्यकाको प्रभाव समावेश छैन' : 'soil and basin effects not included'}</li></ul>
     <p class="noprint row">${shareBtn()}<button class="btn ghost" type="button" id="pr">${t('print')}</button></p>`;
@@ -600,34 +636,50 @@ function renderQuakeTable() {
   el.querySelector('#pr').onclick = () => doPrint(undefined, () => { Q.animating = false; map.setShakeRadius((Q.r = 800)); });
 }
 
-// ---------- ABOUT ----------
-const aboutView = {
+// ---------- SOURCES ----------
+const REPO = 'https://github.com/prasidupadhya/nepal-hazard-map';
+const ext = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>`;
+function sourceItem(s) {
+  const S = state.latest.sources, down = s.nemrc && S.nemrc_site && !S.nemrc_site.ok, newestNemrc = s.nemrc && state.latest.quakes.find((q) => !q.src);
+  const ages = s.nemrc ? (newestNemrc ? `${t('newest')}: ${age(newestNemrc.at)}` : '') : (s.feed || []).map((k) => `${t('feeds.' + k)}: ${age(S[k]?.newest)}`).join(' · ');
+  const terms = s.terms && !s.notice && (s.termsUrl ? ext(s.termsUrl, esc(name(s.terms))) : esc(name(s.terms)));
+  return `<li><h3>${ext(s.url, esc(name(s.name)))}</h3><p>${esc(name(s.use))}</p>
+    ${ages || terms ? `<p class="meta">${ages ? `<span>${ages}</span>` : ''}${terms ? `<span>${terms}</span>` : ''}</p>` : ''}
+    ${down ? `<p class="meta">${tf('src.nemrcDown', day(S.nemrc_site.checked_at))}</p>` : ''}
+    ${s.notice ? `<details><summary>${esc(name(s.terms))}</summary><p class="meta" lang="en">${esc(s.notice)} ${ext(s.termsUrl, 'PDF')}</p></details>` : ''}</li>`;
+}
+const sourcesView = {
   full: true,
   async enter(el, live) {
-    await dataReady; if (!live()) return;
-    const S = state.latest.sources, ne = lang === 'ne';
-    el.innerHTML = `<div class="prose"><h1>${t('about')}</h1>
-    <p class="lead">${t('disclaimer')}</p>
-    ${feedCards()}
-    <h2>${t('sources')}</h2>
-    <ul>
-      <li>${ne ? 'नदी र वर्षा: जल तथा मौसम विज्ञान विभाग' : 'Rivers and rain: Department of Hydrology and Meteorology (DHM)'}: <a href="https://www.hydrology.gov.np" rel="noopener">hydrology.gov.np</a>, ${ne ? 'बिपद पोर्टलको सार्वजनिक API मार्फत' : 'copied through the public BIPAD API'}.</li>
-      <li>${ne ? 'भूकम्प: राष्ट्रिय भूकम्प मापन तथा अनुसन्धान केन्द्र' : 'Earthquakes: National Earthquake Monitoring and Research Center (NEMRC)'}: <a href="https://www.seismonepal.gov.np" rel="noopener">seismonepal.gov.np</a>, ${ne ? 'बिपद पोर्टल मार्फत' : 'via BIPAD'}. ${S.nemrc_site && !S.nemrc_site.ok ? (ne ? 'NEMRC को आफ्नै साइट पछिल्लो जाँचमा पहुँचयोग्य थिएन' : "NEMRC's own site was not reachable at the last check") + ` (${esc(S.nemrc_site.error || S.nemrc_site.status)}, ${when(S.nemrc_site.checked_at)}).` : ''}</li>
-      <li>${ne ? 'घटना: बिपद पोर्टल' : 'Incidents: BIPAD portal'}: <a href="https://bipadportal.gov.np" rel="noopener">bipadportal.gov.np</a></li>
-      <li>${ne ? 'जिल्लाहरू: नेपालको संविधान, अनुसूची ४ (धारा ५६(३))' : 'Districts: Constitution of Nepal, Schedule 4 (Article 56(3)), as published by the Nepal Law Commission'}. ${PROVINCES.flatMap((p) => p.d).length} ${ne ? 'जिल्ला' : 'districts'}.</li>
-      <li>${ne ? 'भू-उचाइ: AWS Terrain Tiles (SRTM र अन्य सार्वजनिक DEM); सीमाना: Natural Earth' : 'Terrain: AWS Terrain Tiles (SRTM and other public elevation data); border: Natural Earth'}.</li>
-      <li>${ne ? 'नदीको बहाव दिशा: HydroSHEDS १५″ (Lehner, Verdin र Jarvis, २००८), नक्सांकित नदी रेखासँग मिलाइएको' : 'River flow directions: HydroSHEDS 15″ (Lehner, Verdin & Jarvis 2008), conditioned with mapped river lines'}: <a href="https://www.hydrosheds.org" rel="noopener">hydrosheds.org</a>.</li>
-      <li>${ne ? 'हिमताल: ICIMOD (२०२०) का ४७ सम्भावित खतरनाक हिमताल; Tsho Rolpa, Imja र Thulagi को आयतन ICIMOD (२०११) को २००९ सर्वेक्षणबाट; अरूको आयतन Sentinel-2 (ESA Copernicus) बाट नापिएको हालको क्षेत्रफल र Huggel र अन्य (२००२) को सूत्रबाट अनुमान' : 'Glacial lakes: the 47 potentially dangerous lakes in ICIMOD (2020). Volumes: ICIMOD (2011) 2009 bathymetric surveys for Tsho Rolpa, Imja Tsho and Thulagi; for the others, estimated from today’s water area measured on Sentinel-2 imagery (ESA Copernicus) with Huggel et al. (2002), V = 0.104·A^1.42, shown as 0.7–1.5 times the estimate (on the surveyed lakes the formula comes out 0–27% low)'}.</li>
-    </ul>
-    <h2>${ne ? 'तथ्यांक गुणस्तर जाँच' : 'Data checks'}</h2>
-    <p class="note">${ne ? 'स्रोतमा उल्टिएका अक्षांश/देशान्तर सच्याइन्छ, असम्भव स्थान हटाइन्छ:' : 'Swapped latitude/longitude in the source is corrected; impossible locations are dropped:'}
-    </p><table><thead><tr><th></th><th>${ne ? 'सच्याइएको' : 'Corrected'}</th><th>${ne ? 'हटाइएको' : 'Dropped'}</th></tr></thead><tbody>
-    ${['rivers', 'rain', 'quakes', 'incidents'].map((k) => `<tr><td>${t('feeds.' + k)}</td><td class="n">${num(S[k]?.qc?.swapped || 0)}</td><td class="n">${num(S[k]?.qc?.rejected || 0)}</td></tr>`).join('')}</tbody></table>
-    <h2>${t('method')}</h2>
-    <p>${ne ? 'हिमताल: डिजिटल उचाइ नक्सा (~५०० मि.) मा पानी बग्ने बाटो पत्ता लगाइन्छ, अनि अनुभवजन्य सूत्र र म्यानिङ समीकरणले छिटो र ढिलो आइपुग्ने समय निकालिन्छ।' : 'Lake burst: the water path follows the steepest descent on a ~500 m elevation grid (pits filled). Peak flow comes from two published empirical formulas (low and high). Travel time uses a kinematic wave with Manning’s equation, run at the fast and slow ends of every uncertain input.'}</p>
-    <p>${ne ? 'भूकम्प: Atkinson र Wald (२००७) को तीव्रता समीकरण, फल्टको लम्बाइ Wells र Coppersmith (१९९४) अनुसार।' : 'Earthquake: Atkinson & Wald (2007) intensity equation with distance to a straight rupture whose length follows Wells & Coppersmith (1994).'}</p>
-    <p class="note">${ne ? 'यी परिदृश्य जाँचका लागि मात्र हुन्, पूर्वानुमान होइनन्।' : 'These are screening scenarios for learning and planning, not forecasts.'} ${t('disclaimer')}</p></div>`;
+    el.innerHTML = `<h1>${t('src.h')}</h1><p class="lead">${t('loading')}</p>`;
+    const [{ SOURCES }] = await Promise.all([import('./sources.js'), dataReady]); if (!live()) return;
+    const S = state.latest.sources;
+    el.innerHTML = `<h1>${t('src.h')}</h1><p class="lead">${t('src.lead')}</p>
+      ${SOURCES.map((g) => `<section class="src"><h2>${t('src.' + g.id)}</h2><ul>${g.items.map(sourceItem).join('')}</ul></section>`).join('')}
+      <h2>${t('src.checks')}</h2><p class="note">${t('src.checksNote')}</p>
+      <table><thead><tr><th>${t('src.dataset')}</th><th>${t('src.fixed')}</th><th>${t('src.dropped')}</th></tr></thead><tbody>
+      ${['rivers', 'rain', 'quakes', 'incidents'].map((k) => `<tr><td>${t('feeds.' + k)}</td><td class="n">${num(S[k]?.qc?.swapped || 0)}</td><td class="n">${num(S[k]?.qc?.rejected || 0)}</td></tr>`).join('')}</tbody></table>
+      <h2>${t('src.wrong')}</h2><p>${ext(REPO + '/issues/new/choose', t('src.report'))}</p>`;
   },
 };
 
-export const VIEWS = { map: mapView, data: dataView, glof: glofView, quake: quakeView, about: aboutView };
+// ---------- ABOUT ----------
+const aboutView = {
+  full: true,
+  async enter(el) {
+    const ne = lang === 'ne';
+    el.innerHTML = `<div class="prose"><h1>${t('about')}</h1>
+    <p class="lead">${t('disclaimer')}</p>
+    <p>${ne ? 'यो नि:शुल्क, खुला स्रोतको साइटले नेपालको नदीको सतह, वर्षा, भूकम्प र बाढीको आधिकारिक तथ्यांक एउटै नक्सामा देखाउँछ, र हिमताल फुटे वा ठूलो भूकम्प गए के हुन सक्छ भनी हेर्न दिन्छ।' : 'This free, open-source site puts Nepal’s official river, rain, earthquake and flood records on one map, and lets you see what could happen if a glacial lake burst or a big earthquake hit.'}</p>
+    <h2>${t('method')}</h2>
+    <h3>${t('nav.glof')}</h3>
+    <p>${ne ? 'नदीको बहाव दिशा (~५०० मि. को ग्रिड) पछ्याएर पानी बग्ने बाटो पत्ता लगाइन्छ। दुई प्रकाशित सूत्रले उच्चतम बहावको न्यूनतम र अधिकतम मान दिन्छन्। म्यानिङ समीकरणले हरेक अनिश्चित मानको छिटो र ढिलो छेउमा आइपुग्ने समय निकाल्छ।' : 'The water follows mapped river directions on a ~500 m grid. Two published formulas give the lowest and highest peak flow. Travel time uses a kinematic wave with Manning’s equation, run at the fast and slow ends of every uncertain input.'}</p>
+    <p>${ne ? 'Tsho Rolpa, Imja र Thulagi को आयतन सन् २००९ को सर्वेक्षणबाट लिइएको हो। अरू हिमतालको आयतन स्याटेलाइट तस्बिरमा नापिएको क्षेत्रफलबाट V = 0.104·A^1.42 सूत्रले निकालिन्छ र त्यसको ०.७ देखि १.५ गुणासम्म देखाइन्छ। सर्वेक्षण गरिएका तालमा यो सूत्रले ०–२७% कम देखाउँछ।' : 'The volumes of Tsho Rolpa, Imja Tsho and Thulagi were surveyed in 2009. For the other lakes, volume is estimated from the water area in satellite images with V = 0.104·A^1.42, and shown as 0.7 to 1.5 times that estimate. On the surveyed lakes the formula comes out 0–27% low.'}</p>
+    <h3>${t('nav.quake')}</h3>
+    <p>${ne ? 'कम्पनको तीव्रता Atkinson र Wald (२००७) को समीकरणबाट, सिधा फल्टसम्मको दूरी प्रयोग गरेर निकालिन्छ। फल्टको लम्बाइ Wells र Coppersmith (१९९४) अनुसार हुन्छ। माटो र उपत्यकाको प्रभाव समावेश छैन।' : 'Shaking comes from the Atkinson & Wald (2007) intensity equation, using the distance to a straight fault whose length follows Wells & Coppersmith (1994). Soil and valley effects are not included.'}</p>
+    <p class="note">${ne ? 'यी परिदृश्य सिकाइ र योजनाका लागि मात्र हुन्, पूर्वानुमान होइनन्।' : 'These are screening scenarios for learning and planning, not forecasts.'}</p>
+    <nav class="actions noprint"><a href="#/sources">${t('allSources')}${arrow}</a><a href="${REPO}" target="_blank" rel="noopener">${ne ? 'GitHub मा स्रोत कोड' : 'Source code on GitHub'}${arrow}</a></nav></div>`;
+  },
+};
+
+export const VIEWS = { map: mapView, data: dataView, glof: glofView, quake: quakeView, sources: sourcesView, about: aboutView };

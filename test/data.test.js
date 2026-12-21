@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { parseRivers, parseRain, parseQuakes, parseIncidents, mergeById, newest } from '../src/parse.js';
+import { parseRivers, parseRain, parseQuakes, parseUsgs, oneQuakeList, parseIncidents, mergeById, newest } from '../src/parse.js';
+import { newerReadings } from '../src/live.js';
 import { ageParts, freshness } from '../src/age.js';
 import { PROVINCES } from '../src/districts.js';
 
@@ -43,6 +44,19 @@ describe('parsers on real BIPAD responses', () => {
     const raw = fx('earthquake.json');
     const ok = raw.filter(({ point: { coordinates: [x, y] } }) => (x >= 78 && x <= 90 && y >= 25 && y <= 32) || (y >= 78 && y <= 90 && x >= 25 && x <= 32));
     expect(q.length).toBe(ok.length);
+  });
+  it('USGS fills the gap, and one earthquake reported by both networks is listed once', () => {
+    const feature = (id, time, mag, ll) => ({ id, properties: { mag, place: id, time: Date.parse(time) }, geometry: { coordinates: [...ll, 10] } });
+    const usgs = parseUsgs([feature('same', '2025-08-22T17:30:09Z', 4.1, [86.7342, 27.0552]), feature('new', '2026-11-24T01:32:41Z', 5.34, [87.9299, 27.8532]), feature('no-mag', '2026-01-01T00:00:00Z', null, [85, 28])]);
+    expect(usgs.map((q) => q.id)).toEqual(['same', 'new']);
+    const all = oneQuakeList([...parseQuakes(fx('earthquake.json')), ...usgs]);
+    expect(all[0]).toMatchObject({ id: 'new', mag: 5.3, src: 'USGS', ll: [87.9299, 27.8532], at: '2026-11-24T01:32:41.000Z' });
+    expect(all.filter((q) => q.at.startsWith('2025-08-22')).map((q) => q.place)).toEqual(['Sankhuwasabha']); // NEMRC's own record is kept
+  });
+  it('live readings only replace older ones, and a station missing from the live page stays', () => {
+    const at = (h) => `2026-12-21T0${h}:00:00Z`, old = [{ id: 1, name: 'A', at: at(3), v: 'copy' }, { id: 2, name: 'B', at: at(3), v: 'copy' }, { id: 3, name: 'C', at: at(3), v: 'copy' }];
+    const out = newerReadings(old, [{ id: 1, name: 'A', at: at(5), v: 'live' }, { id: 2, name: 'B', at: at(1), v: 'live' }]);
+    expect(out.map((x) => x.v)).toEqual(['live', 'copy', 'copy']);
   });
   it('mergeById replaces and dedupes', () => {
     const a = [{ id: 1, at: '2024-01-01T00:00:00Z', v: 1 }], b = [{ id: 1, at: '2024-01-01T00:00:00Z', v: 2 }, { id: 2, at: '2024-02-01T00:00:00Z' }];

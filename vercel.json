@@ -8,7 +8,7 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://vercel.live; worker-src 'self'; connect-src 'self' https://elevation-tiles-prod.s3.amazonaws.com https://vercel.live wss://ws-us3.pusher.com; img-src 'self' data: blob: https://vercel.live https://vercel.com; style-src 'self' 'unsafe-inline' https://vercel.live; font-src 'self' https://vercel.live https://assets.vercel.com; frame-src https://vercel.live; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://vercel.live; worker-src 'self'; connect-src 'self' https://bipadportal.gov.np https://elevation-tiles-prod.s3.amazonaws.com https://vercel.live wss://ws-us3.pusher.com; img-src 'self' data: blob: https://vercel.live https://vercel.com; style-src 'self' 'unsafe-inline' https://vercel.live; font-src 'self' https://vercel.live https://assets.vercel.com; frame-src https://vercel.live; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" },

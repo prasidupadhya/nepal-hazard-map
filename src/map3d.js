@@ -14,6 +14,8 @@ const KX = kmPerDegLon(C.lat), EXAG = 2.5;
 export const toXZ = (lon, lat) => [(lon - C.lon) * KX, (C.lat - lat) * KM_PER_DEG_LAT];
 export const toLL = (x, z) => [C.lon + x / KX, C.lat - z / KM_PER_DEG_LAT];
 
+// the point and shaking shaders write colours straight to the screen: keep them exactly as in the map key
+const screenColor = (hex) => new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
 const MIST = 0xe7ecea, BASE = 12; // page/fog colour; slab thickness below sea level (scene km)
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let netMinKm2 = 0; // scenario screens show only main rivers, for orientation
@@ -31,7 +33,7 @@ const motion = {
 const uni = {
   ...common,
   map: { value: null }, overlayOn: { value: 0 }, mag: { value: 7.8 },
-  pal: { value: MMI_COLORS.map((c) => new THREE.Color(c)) },
+  pal: { value: MMI_COLORS.map(screenColor) },
   rupA: { value: new THREE.Vector2() }, rupB: { value: new THREE.Vector2() }, radius: { value: 0 },
   // up to two close-up blocks (x0, z0, x1, z1) and how far each has replaced the overview (0..1, dithered dissolve)
   rectA: { value: new THREE.Vector4() }, fA: { value: 0 }, rectB: { value: new THREE.Vector4() }, fB: { value: 0 },
@@ -429,14 +431,16 @@ export function overview(ms = 1400) {
 const ptUni = { rise: common.rise, pr: { value: 1 } };
 const ptVert = `uniform float rise; uniform float pr; attribute vec3 color; attribute float size; varying vec3 vC; varying float vA;
 void main(){ vC = color; vA = smoothstep(.85, 1., rise); vec3 p = position; p.y *= rise; vec4 mv = modelViewMatrix * vec4(p,1.);
-  gl_PointSize = size * pr * clamp(340. / -mv.z, .85, 2.2); gl_Position = projectionMatrix * mv; }`;
+  gl_PointSize = size * pr * clamp(340. / -mv.z, .85, 2.2); gl_Position = projectionMatrix * mv;
+  // compare depth as if a little nearer, so the slope behind a dot doesn't cut it in half (a real ridge still hides it)
+  vec4 near = projectionMatrix * vec4(mv.xy, mv.z * .97, 1.); gl_Position.z = near.z / near.w * gl_Position.w; }`;
 // coloured disc, white keyline, thin ink rim: reads on the pale relief
 const ptFrag = `varying vec3 vC; varying float vA; void main(){ vec2 p = gl_PointCoord*2.-1.; float r = length(p); if (r > 1.) discard;
   vec3 c = r < .62 ? vC : r < .84 ? vec3(1.) : vec3(.106,.165,.196); gl_FragColor = vec4(c, vA * (1. - smoothstep(.92, 1., r))); }`;
 export function setPoints(name, items, colorOf, sizeOf = () => 9) {
   if (layers[name]) { scene.remove(layers[name].obj); layers[name].obj.geometry.dispose(); }
-  const n = items.length, p = new Float32Array(n * 3), c = new Float32Array(n * 3), s = new Float32Array(n), col = new THREE.Color();
-  items.forEach((it, k) => { const [x, z] = toXZ(...it.ll); p.set([x, heightAt(...it.ll) + 0.6, z], 3 * k); col.set(colorOf(it)); c.set([col.r, col.g, col.b], 3 * k); s[k] = sizeOf(it); });
+  const n = items.length, p = new Float32Array(n * 3), c = new Float32Array(n * 3), s = new Float32Array(n);
+  items.forEach((it, k) => { const [x, z] = toXZ(...it.ll); p.set([x, heightAt(...it.ll) + 0.6, z], 3 * k); c.set(screenColor(colorOf(it)).toArray(), 3 * k); s[k] = sizeOf(it); });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('size', new THREE.BufferAttribute(s, 1));
   const obj = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: ptUni, vertexShader: ptVert, fragmentShader: ptFrag, transparent: true, depthTest: true }));

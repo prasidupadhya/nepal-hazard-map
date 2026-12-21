@@ -7,7 +7,7 @@ so the bar is accuracy first, then speed on cheap phones, then everything else.
 
 - **No made-up data.** Every number on the site must come from a named
   official source, a peer-reviewed method, or a measurement anyone can repeat
-  (e.g. a satellite scene ID). Put the source in the code and on the About page.
+  (e.g. a satellite scene ID). Put the source in the code and in `src/sources.js` (the Sources page).
 - **Ranges, not single numbers,** for anything modelled. Say what was assumed.
 - **Not a warning.** Never word anything so it could be read as an official
   alert or forecast.
