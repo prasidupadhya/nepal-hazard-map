@@ -9,8 +9,18 @@
   browser reads newer readings straight from BIPAD.
 - **Earthquakes since August 2025:** NEMRC's feed stopped on 22 August 2025, so
   later ones come from the USGS, marked as such.
-- **New animations** for lake bursts, earthquakes and river traces, with a clock
-  on the map.
+- **New look built on the cross-section:** the data, sources and about pages open
+  on Nepal's real skyline, with every gauge, rain station and earthquake on it.
+- **New scenario animations:** the camera follows the flood down the valley, and a
+  section under the map shows the river bed, the places reached and the time (drag
+  it to move through the flood). An earthquake shows how shaking fades with
+  distance and which cities the wave has passed.
+- **Map:** named peaks, a one-degree survey grid, and close-up terrain that
+  matches the colours of the overview, without seams.
+- The map page opens with the answer: whether any river gauge is at warning level.
+- Fixed: gauge bars compared level with warning level as a ratio, so gauges that
+  report height above sea level looked almost full. They now show the metres left.
+- Fixed: the printed data report left out the gauges in closed basins.
 - Fixed: gauges with no published warning level were counted as "below warning".
 - Fixed: after a failed download, a river trace, a lake burst or "Load older"
   stayed on "Loading…" and could not be tried again.

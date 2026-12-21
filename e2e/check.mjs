@@ -72,6 +72,9 @@ if (part('lakes')) { const d = await browser.newPage({ viewport: { width: 1280, 
 if (part('scenarios')) {
 await page.goto(BASE + '#/glof'); await page.waitForSelector('#run'); await page.click('#run');
 await page.waitForSelector('#out table tbody tr', { timeout: 30000 });
+// the section strip: a timeline that also works from the keyboard
+{ await page.waitForSelector('#hud canvas[role="slider"]'); await page.focus('#hud canvas'); await page.keyboard.press('End'); const end = await page.textContent('#tout'); await page.keyboard.press('Home'); const start = await page.textContent('#tout');
+  ok(/^\d+ h .* after the burst/.test(end) && /^0 min/.test(start) && /Play/.test(await page.textContent('#play')), `the river section is a timeline for the keyboard too (${start} … ${end})`); }
 const rows = await page.$$eval('#out tbody tr', (t) => t.map((r) => r.innerText));
 ok(rows.length >= 3 && /Nepal border/.test(rows.at(-1)), `GLOF table has ${rows.length} rows ending at the Nepal border`);
 ok(rows.every((r) => /–/.test(r)), 'every GLOF row shows ranges');
@@ -89,6 +92,16 @@ ok(q.every((r) => /[IVX]+\s*–\s*[IVX]+/.test(r)), 'every district shows a shak
 const ktm = q.find((r) => r.startsWith('Kathmandu')); ok(!!ktm, `Kathmandu row: ${ktm?.replace(/\s+/g, ' ')}`);
 }
 // every archived record must be reachable through "Load older", newest first
+// on paper every basin is open: a closed one would print as a heading with no gauges
+if (part('archive')) { await page.goto(BASE + '#/data/rivers'); await page.waitForSelector('details.group'); await page.evaluate(() => { window.print = () => (window.__printed = document.querySelectorAll('details.group:not([open])').length); }); await page.click('#pr'); await page.waitForFunction(() => window.__printed != null, null, { timeout: 30000 });
+  const shut = await page.evaluate(() => window.__printed); await page.evaluate(() => dispatchEvent(new Event('afterprint')));
+  ok(shut === 0 && (await page.$$('details.group[open]')).length === 0, `printing the data opens every basin, then closes them again (${shut} left closed)`); }
+// the skyline: every gauge stands on it, and another list keeps the same skyline
+if (part('archive')) { await page.goto(BASE + '#/data'); await page.waitForSelector('#ridges .pts circle', { timeout: 20000 });
+  const [marks, count] = await page.evaluate(() => [document.querySelectorAll('#ridges .pts circle').length, +document.querySelector('.tabs .count').textContent]);
+  ok(marks === count, `every river gauge stands on the skyline (${marks}/${count})`);
+  await page.evaluate(() => (document.querySelector('.sky').dataset.same = 1)); await page.click('#glance [data-k="rain"]'); await page.waitForFunction(() => /rain station/.test(document.querySelector('.sky .lead').textContent));
+  ok(await page.evaluate(() => !!document.querySelector('.sky').dataset.same && document.querySelectorAll('#ridges .pts circle').length > 200), 'opening the rain list keeps the skyline and puts the rain stations on it'); }
 if (part('archive')) for (const tab of ['incidents', 'quakes']) {
   await page.goto(BASE + '#/data/' + tab); await page.waitForSelector('#rows li');
   while (await page.$('#more button')) { await page.click('#more button'); await page.waitForFunction(() => document.querySelector('#more button') || /No older/.test(document.querySelector('#more').textContent)); }

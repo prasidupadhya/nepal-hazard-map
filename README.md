@@ -16,7 +16,7 @@ phones, works in both languages, and prints a clean report.
 > Nepal Government and local authorities. In an emergency call Police 100,
 > Fire 101 or Ambulance 102.
 
-![The 3D map with river gauges, place names and how old each dataset is](docs/img/map.jpg)
+![The 3D map with rivers, peaks and place names, and how the river gauges are doing today](docs/img/map.jpg)
 
 ## What it does
 
@@ -28,13 +28,17 @@ phones, works in both languages, and prints a clean report.
   search by district, local level, river station or lake, and sharp close-up
   terrain when you zoom in.
 - **Trace any river downstream** to the Nepal border: tap a river, a gauge or
-  anywhere on the land.
+  anywhere on the land. A section under the map shows how far it falls.
+- **Nepal's real skyline** on the data page, drawn from the elevation model, with
+  every river gauge, rain station and earthquake standing where it is.
 - **What if a glacial lake bursts?** All 47 potentially dangerous glacial lakes
   that would flood Nepal (ICIMOD 2020), each with a volume range. The flood is
   routed down the river to the Nepal border with arrival times, peak flow and
-  water depth as ranges.
+  water depth as ranges. The map follows the water down the valley, and the river
+  section under it is the timeline: drag it.
 - **What if a big earthquake hits?** Choose the epicentre, magnitude and fault
-  direction; see the likely shaking band for all 77 districts.
+  direction; see the likely shaking band for all 77 districts, and how the
+  shaking fades with distance from the fault.
 - **Share a scenario:** the link holds the lake and volume, or the epicentre,
   magnitude and fault direction, so whoever opens it sees the same result.
 - **Printable reports:** a north-up map with scale and legend, key figures, an
@@ -51,9 +55,11 @@ phones, works in both languages, and prints a clean report.
 |---|---|
 | ![A flood path from Tsho Rolpa to the Nepal border](docs/img/glof.jpg) | ![Likely shaking from a magnitude 7.8 earthquake](docs/img/quake.jpg) |
 
+![Latest data: Nepal's skyline with every river gauge on it](docs/img/data.jpg)
+
 **On a phone, in both languages**
 
-<p><img src="docs/img/phone.jpg" width="32%" alt="Map on a phone in English"> <img src="docs/img/phone-ne.jpg" width="32%" alt="Map on a phone in Nepali"></p>
+<p><img src="docs/img/phone.jpg" width="32%" alt="A lake burst on a phone, in English"> <img src="docs/img/phone-ne.jpg" width="32%" alt="Latest data on a phone, in Nepali"></p>
 
 **Printed reports** (page 1 of 2; click for full size)
 
@@ -68,7 +74,7 @@ phones, works in both languages, and prints a clean report.
 | Earthquakes missing from NEMRC's feed, which stopped on 22 Aug 2025 | USGS (earthquake.usgs.gov) | USGS API, copied daily |
 | Flood and GLOF reports | BIPAD (bipadportal.gov.np) | copied daily, archived by month |
 | Districts | Constitution of Nepal, Schedule 4 | `src/districts.js` |
-| Terrain | AWS Terrain Tiles (SRTM and others); Natural Earth outline | baked once by `scripts/bake-terrain.js` |
+| Terrain | AWS Terrain Tiles (SRTM and others); Natural Earth outline | baked once by `scripts/bake-terrain.js`; the skyline by `scripts/bake-skyline.js` |
 | River flow directions | HydroSHEDS 15″ (Lehner, Verdin & Jarvis 2008) | `scripts/bake-terrain.js`, `scripts/bake-rivers.js` |
 | Glacial lakes | ICIMOD (2020), Table 5.6 | `scripts/data/pdgl-icimod-2020.json` → `scripts/build-lakes.js` |
 | Lake volumes | ICIMOD (2011) surveys for 3 lakes; others from Sentinel-2 water area with Huggel et al. (2002) | `scripts/lake-areas.js` → `src/lakes.js` |
