@@ -1,16 +1,18 @@
 // One-off: build the two pictures the 3D map is painted with, from open data.
-//   public/terrain/colour.webp  the colour of the land: NASA Blue Marble Next Generation (public domain), with the
+//   public/terrain/colour.webp  the colour of the land: the ESA WorldCover picture of 2021, made from a year of Sentinel-2 passes (CC BY 4.0), with the
 //                               shadows of the photographs softened, so that ours can fall from one side
 //   public/terrain/light.webp   how light falls on the relief: sun with soft shadows, and open sky (AWS Terrain Tiles)
-// Both also in a small size for the first paint, and the light in a middle size for phones. Run: node scripts/bake-relief.js [colour|light]  (needs ~20 MB of tiles, kept in .cache;
+// Both also in a small size for the first paint and a middle size for phones. Run: node scripts/bake-relief.js [colour|light]  (needs ~190 MB of tiles, kept in .cache;
 // the two parts don't depend on each other, so they can run side by side)
 import fs from 'node:fs';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import sharp from 'sharp';
+import { fromUrl } from 'geotiff';
 import { BOX, kmPerDegLon, KM_PER_DEG_LAT } from '../src/grid.js';
 
 const CACHE = '.cache/relief/', OUT = 'public/terrain/';
 fs.mkdirSync(CACHE, { recursive: true });
+const DEM = (z, x, y) => `https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${z}/${x}/${y}.png`, metres = (d, k) => [Math.max(0, d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768)];
 const only = process.argv[2], want = (part) => !only || only === part;
 const sizeOf = (W) => [W, Math.round((W * (BOX.n - BOX.s)) / (BOX.e - BOX.w))];
 
@@ -45,7 +47,7 @@ async function mosaic(Z, name, url, value, channels) {
 
 if (want('light') || !isMainThread) {
 const [W, H] = sizeOf(4096), sx = (BOX.e - BOX.w) / W, sy = (BOX.n - BOX.s) / H;
-const h = !isMainThread ? workerData.h : (await mosaic(10, 'dem', (z, x, y) => `https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${z}/${x}/${y}.png`, (d, k) => [Math.max(0, d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768)], 1))(W, H);
+const h = !isMainThread ? workerData.h : (await mosaic(10, 'dem', DEM, metres, 1))(W, H);
 // Heights are doubled, about as much as the map stretches them.
 const kmx = sx * kmPerDegLon((BOX.n + BOX.s) / 2), kmy = sy * KM_PER_DEG_LAT, EX = 2.1 / 1000;
 const horizon = (i, j, dx, dy, steps) => { // steepest slope (tangent) toward a direction
@@ -81,15 +83,43 @@ await lightImg().resize(1024).webp({ quality: 74, effort: 6 }).toFile(OUT + 'lig
 }
 
 if (want('colour') && isMainThread) {
-const [W, H] = sizeOf(2048);
-const rgb = (await mosaic(8, 'bmng', (z, x, y) => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/2004-10/GoogleMapsCompatible_Level8/${z}/${y}/${x}.jpeg`, (d, k) => [d[k], d[k + 1], d[k + 2]], 3))(W, H);
+// 750 px per degree, one file per square degree; the red, green and blue bands as reflectance × 10,000 (0 = no data)
+const P = 750, LON = [79, 88], LAT = [26, 30], TW = (LON[1] - LON[0] + 1) * P, TH = (LAT[1] - LAT[0] + 1) * P, src = new Float32Array(TW * TH * 3), list = [];
+for (let n = LAT[0]; n <= LAT[1]; n++) for (let e = LON[0]; e <= LON[1]; e++) list.push([n, e]);
+await Promise.all(Array.from({ length: 8 }, async () => {
+  for (let t; (t = list.shift());) {
+    const [n, e] = t, f = `${CACHE}s2-2021-N${n}E0${e}.raw`;
+    if (!fs.existsSync(f)) {
+      const tif = await fromUrl(`https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com/rgbnir/2021/N${n}/ESA_WorldCover_10m_2021_v200_N${n}E0${e}_S2RGBNIR.tif`), px = await (await tif.getImage(4)).readRasters({ samples: [0, 1, 2], interleave: true });
+      fs.writeFileSync(f, Buffer.from(px.buffer));
+    }
+    const d = fs.readFileSync(f), a = new Uint16Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.length));
+    for (let y = 0; y < P; y++) src.set(a.subarray(y * P * 3, (y + 1) * P * 3), (((LAT[1] - n) * P + y) * TW + (e - LON[0]) * P) * 3);
+  }
+}));
+const [W, H] = sizeOf(3072), z = (await mosaic(10, 'dem', DEM, metres, 1))(W, H), rgb = new Float32Array(W * H * 3), snow = Buffer.alloc(W * H);
+const sx = (BOX.e - BOX.w) / W, sy = (BOX.n - BOX.s) / H, top = LAT[1] + 1;
+for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { // average of the pixels under each cell; cells without data are filled below
+  const x0 = Math.floor((BOX.w + i * sx - LON[0]) * P), x1 = Math.ceil((BOX.w + (i + 1) * sx - LON[0]) * P), y0 = Math.max(0, Math.floor((top - BOX.n + j * sy) * P)), y1 = Math.min(TH, Math.ceil((top - BOX.n + (j + 1) * sy) * P)), k = j * W + i; let n = 0, all = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const q = 3 * (y * TW + x); all++; if (!src[q] && !src[q + 1]) continue; n++; for (let c = 0; c < 3; c++) rgb[3 * k + c] += src[q + c]; }
+  if (n) for (let c = 0; c < 3; c++) rgb[3 * k + c] /= n;
+  // the brightest snow was taken for cloud and left out: high up, a gap is snow
+  snow[k] = z[k] > 4200 ? Math.round(255 * (1 - n / all)) : 0;
+}
+const gap = await sharp(snow, { raw: { width: W, height: H, channels: 1 } }).blur(0.8).extractChannel(0).raw().toBuffer();
+const HAZE = [[150, 150, 300], [210, 230, 260]], SNOW = [235, 240, 246], tone = (v) => 255 * Math.min(1, Math.max(0, v / 4300)) ** (1 / 1.62), c8 = Buffer.alloc(W * H * 3), lum = Buffer.alloc(W * H);
+for (let k = 0; k < W * H; k++) {
+  const air = Math.min(1, Math.max(0, (4200 - z[k]) / 1500)), low = Math.max(0, 1 - z[k] / 1500), v = [0, 1, 2].map((c) => rgb[3 * k + c] - HAZE[0][c] * air - HAZE[1][c] * low), g = 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2], w = gap[k] / 255; // haze: a little over the hills, more over the plains
+  for (let c = 0; c < 3; c++) c8[3 * k + c] = Math.round(tone(g + (v[c] - g) * 1.5) * (1 - w) + SNOW[c] * w);
+  lum[k] = Math.round(0.3 * c8[3 * k] + 0.59 * c8[3 * k + 1] + 0.11 * c8[3 * k + 2]);
+}
 // keep the hue of every spot, take most of its brightness from the neighbourhood: valleys keep their greens and glaciers
-// their white, without the shadows of the day the pictures were taken
-const lum = Buffer.alloc(W * H); for (let k = 0; k < W * H; k++) lum[k] = Math.round(0.3 * rgb[3 * k] + 0.59 * rgb[3 * k + 1] + 0.11 * rgb[3 * k + 2]);
-const soft = await sharp(lum, { raw: { width: W, height: H, channels: 1 } }).blur(2.4).extractChannel(0).raw().toBuffer(), c8 = Buffer.alloc(W * H * 3);
-for (let k = 0; k < W * H; k++) { const f = (soft[k] + (lum[k] - soft[k]) * 0.45) / Math.max(12, lum[k]); for (let q = 0; q < 3; q++) c8[3 * k + q] = Math.max(0, Math.min(255, Math.round(rgb[3 * k + q] * f))); }
+// their white, without the shadows of the hour the pictures were taken
+const soft = await sharp(lum, { raw: { width: W, height: H, channels: 1 } }).blur(3.6).extractChannel(0).raw().toBuffer();
+for (let k = 0; k < W * H; k++) { const f = (soft[k] + (lum[k] - soft[k]) * 0.5) / Math.max(12, lum[k]); for (let c = 0; c < 3; c++) c8[3 * k + c] = Math.max(0, Math.min(255, Math.round(c8[3 * k + c] * f))); }
 const img = () => sharp(c8, { raw: { width: W, height: H, channels: 3 } });
-await img().webp({ quality: 80, effort: 6, smartSubsample: true }).toFile(OUT + 'colour.webp');
+await img().webp({ quality: 70, effort: 6, smartSubsample: true }).toFile(OUT + 'colour.webp');
+await img().resize(2048).webp({ quality: 70, effort: 6, smartSubsample: true }).toFile(OUT + 'colour-m.webp'); // phones
 await img().resize(768).webp({ quality: 72, effort: 6 }).toFile(OUT + 'colour-s.webp');
 }
-for (const f of ['colour', 'colour-s', 'light', 'light-m', 'light-s']) console.log(f, Math.round(fs.statSync(`${OUT}${f}.webp`).size / 1024) + ' KB');
+for (const f of ['colour', 'colour-m', 'colour-s', 'light', 'light-m', 'light-s']) console.log(f, Math.round(fs.statSync(`${OUT}${f}.webp`).size / 1024) + ' KB');

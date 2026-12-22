@@ -85,7 +85,7 @@ const pv = await page.evaluate(() => { const d = (s) => { const e = document.que
   return { stage: d('#stage'), nav: d('#nav'), report: d('.report'), warn: d('.rp-warn'), warnText: document.querySelector('.rp-warn')?.textContent.includes('Not an official warning'), figs: document.querySelectorAll('.rp-figs > div').length, chart: d('.rp-chart'), map: !!img && img.naturalWidth >= 1800 }; });
 ok(pv.stage === 'none' && pv.nav === 'none' && pv.report === 'block' && pv.warn !== 'none' && pv.warnText && pv.figs === 4 && pv.chart !== 'none' && pv.map, `print report: no screen map/nav; warning, 4 key figures, chart and a drawn print map ${JSON.stringify(pv)}`);
 await page.pdf({ path: (SHOTS || '/tmp') + '/glof-print.pdf', format: 'A4' }); await page.emulateMedia({ media: 'screen' });
-await page.goto(BASE + '#/quake'); await page.waitForSelector('#out tbody tr', { timeout: 30000 });
+await page.goto(BASE + '#/quake'); await page.waitForSelector('body[data-view=quake] #out .shaking tbody tr', { timeout: 30000 });
 const q = await page.$$eval('#out tbody tr', (t) => t.map((r) => r.innerText));
 ok(q.length === 77, `quake table lists all 77 districts (${q.length})`);
 ok(q.every((r) => /[IVX]+\s*–\s*[IVX]+/.test(r)), 'every district shows a shaking band');
@@ -140,7 +140,7 @@ if (part('links')) { const ctx = await browser.newContext({ viewport: { width: 1
   await p.goto(BASE + '#/glof/GL086925E27898N/20-35'); await p.waitForSelector('#out tbody tr', { timeout: 30000 });
   const g = await p.evaluate(() => [document.getElementById('lake').value, document.getElementById('v0').value, document.getElementById('v1').value]);
   ok(g.join() === 'GL086925E27898N,20,35', `a lake-burst link opens that lake and volume and runs it (${g})`);
-  await p.goto(BASE + '#/quake/27.700,85.300/6.9/120'); await p.waitForSelector('#out tbody tr', { timeout: 30000 });
+  await p.goto(BASE + '#/quake/27.700,85.300/6.9/120'); await p.waitForSelector('body[data-view=quake] #out .shaking tbody tr', { timeout: 30000 });
   const q = await p.evaluate(() => [document.getElementById('mo').textContent, document.getElementById('S').value, location.hash]);
   ok(q[0] === '6.9' && q[1] === '120' && q[2] === '#/quake/27.700,85.300/6.9/120', `an earthquake link opens that epicentre, magnitude and direction (${q})`);
   await ctx.close(); }

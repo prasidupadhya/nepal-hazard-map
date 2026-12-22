@@ -22,7 +22,7 @@ const NET = 0.85; let netMinKm2 = 0; // scenario screens show only main rivers, 
 export const setNetworkMin = (km2) => { netMinKm2 = km2; for (const o of netObjs) o.material.opacity = km2 ? 0.4 : NET; dirty = true; }; // faded behind scenarios
 let labelCanvas, lctx, labels = []; const labelW = new Map(), lineMats = [], netObjs = [];
 let hidden = false, labelKey = '';
-let inset = 0, insetB = 0, canvasH = 1, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null;
+let inset = 0, insetB = 0, stripH = 0, canvasH = 1, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null;
 const layers = {};
 // shared by terrain, points: rise = intro animation (0 → 1), fog follows camera distance
 const common = { rise: { value: REDUCED ? 1 : 0 }, fogNear: { value: 900 }, fogFar: { value: 2600 }, fogColor: { value: screenColor(NIGHT) } };
@@ -63,7 +63,8 @@ vec3 land(vec2 uv, float l){
   if (uPrint > .5) return mix(vec3(.93,.94,.94) - .18 * (1. - l), mix(vec3(1.), c, .62) + .06, inside);
   return mix(mix(vec3(grey), c, .3) * vec3(.42,.5,.54), c, inside);
 }
-float edge(vec2 p){ vec2 d = min(p - vec2(${EDGE[0]}, ${EDGE[1]}), vec2(${EDGE[2]}, ${EDGE[3]}) - p); return smoothstep(0., 85., d.x) * smoothstep(0., 62., d.y); }`;
+float edge(vec2 p){ vec2 d = min(p - vec2(${EDGE[0]}, ${EDGE[1]}), vec2(${EDGE[2]}, ${EDGE[3]}) - p); return smoothstep(0., 85., d.x) * smoothstep(0., 62., d.y); }
+float keep(vec2 uv, vec2 p){ return max(edge(p), texture2D(nepal, uv).r); } // Nepal itself never fades, even where it touches the edge of the map`;
 const landEdge = ([x, , z]) => { const f = (d, w) => THREE.MathUtils.smoothstep(d, 0, w), [x0, z0, x1, z1] = EDGE.map(Number); return f(Math.min(x - x0, x1 - x), 85) * f(Math.min(z - z0, z1 - z), 62); }; // the same fade for lines
 const FOG = `uniform vec3 fogColor; uniform float fogNear; uniform float fogFar; varying float vDepth;`;
 const seismic = `
@@ -123,7 +124,7 @@ void main(){
   float l = texture2D(light, vUv).r * 1.25;
   vec3 base = land(vUv, l);
   vec3 ink = vec3(.106,.165,.196);
-  if (overlayOn > 0.5) {
+  if (overlayOn > 0.) {
     vec2 radial = radialOffset(vXZ);
     float distanceKm = length(radial);
     float offset = distanceKm - radius;
@@ -132,7 +133,7 @@ void main(){
     float pixel = max(.45, fwidth(distanceKm));
     bool travelling = radius > 0. && radius < 790. && (abs(offset) < 80. || abs(pressure) < 16.);
     float m = shown > 0. || travelling ? mmiAt(mag, distanceKm) : 0.;
-    if (m > 3.5 && shown > 0.) base = mix(base, mmiColor(m) * (uPrint > .5 ? .55 + .5 * l : .06 + 1.04 * l), shown * smoothstep(3.6, 6.8, m) * .74);
+    if (m > 3.5 && shown > 0.) base = mix(base, mmiColor(m) * (uPrint > .5 ? .55 + .5 * l : .06 + 1.04 * l), shown * overlayOn * smoothstep(3.6, 6.8, m) * .74);
     if (travelling) {
       float fade = envelope();
       float slope = packet(distanceKm, m).y;
@@ -146,7 +147,7 @@ void main(){
       base = mix(base, vec3(1.,.974,.79), fade * .96 * (1. - smoothstep(.1, edge * 1.8, abs(offset + .35))));
     }
   }
-  gl_FragColor = vec4(mix(fogColor, base, edge(vXZ) * (1. - smoothstep(fogNear, fogFar, vDepth))), 1.);
+  gl_FragColor = vec4(mix(fogColor, base, keep(vUv, vXZ) * (1. - smoothstep(fogNear, fogFar, vDepth))), 1.);
 }`;
 export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   host = el; onPick = pick; onFrame = frame;
@@ -155,11 +156,17 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) throw new Error('no-webgl');
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   renderer.setPixelRatio(pr); ptUni.pr.value = pr;
+  renderer.debug.checkShaderErrors = !!import.meta.env.DEV; // reading the logs stops the page while the GPU works
   renderer.setClearColor(NIGHT);
   el.appendChild(renderer.domElement);
   labelCanvas = document.createElement('canvas'); labelCanvas.className = 'labels'; labelCanvas.setAttribute('aria-hidden', 'true');
   el.appendChild(labelCanvas); lctx = labelCanvas.getContext('2d');
   document.fonts?.ready.then(() => { labelW.clear(); labelKey = ''; dirty = true; });
+  // A phone may take the graphics away for a moment (another heavy app, a long sleep). The library builds everything again when
+  // they come back; until then, hide the canvas, which would be plain white.
+  const gl = renderer.domElement, night = renderer.getClearColor(new THREE.Color()).clone(), alpha = renderer.getClearAlpha();
+  gl.addEventListener('webglcontextlost', () => { gl.style.visibility = 'hidden'; });
+  gl.addEventListener('webglcontextrestored', () => { renderer.setClearColor(night, alpha); gl.style.visibility = ''; dirty = true; });
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
   camera.position.set(0, 1500, 260); // starts high above; the intro settles it
@@ -194,7 +201,7 @@ export async function init(el, { onPick: pick, onFrame: frame } = {}) {
   loop(performance.now());
   intro();
   // swap in the sharp pictures once the page is idle (not on Data Saver)
-  if (!navigator.connection?.saveData) (window.requestIdleCallback || setTimeout)(() => Promise.all([load('colour', true), load(Math.min(screen.width, screen.height) < 600 ? 'light-m' : 'light')]).then(([c, l]) => {
+  if (!navigator.connection?.saveData) (window.requestIdleCallback || setTimeout)(() => Promise.all([['colour', true], ['light']].map(([n, srgb]) => load(Math.min(screen.width, screen.height) < 600 ? n + '-m' : n, srgb))).then(([c, l]) => {
     const old = [uni.colour.value, uni.light.value]; uni.colour.value = c; uni.light.value = l; old.forEach((x) => x.dispose()); dirty = true;
   }).catch(() => {}), { timeout: 4000 });
 }
@@ -235,7 +242,7 @@ void main(){
   vec3 n = normalize(vN); float baked = texture2D(light, vBuv).r * 1.25;
   float live = .36 * (.6 + .4 * n.y) + .94 * max(0., dot(n, vec3(-.711,.545,-.444)));
   float l = live * mix(1., clamp(baked / .8, .3, 1.1), .55);
-  gl_FragColor = vec4(mix(fogColor, land(vBuv, l), edge(vXZ) * (1. - smoothstep(fogNear, fogFar, vDepth))), 1.);
+  gl_FragColor = vec4(mix(fogColor, land(vBuv, l), keep(vBuv, vXZ) * (1. - smoothstep(fogNear, fogFar, vDepth))), 1.);
 }`;
 // tiles are fetched and built in a Web Worker (src/detail-worker.js), so zooming never blocks the main thread
 let worker = null, wid = 0; const pending = new Map();
@@ -339,19 +346,35 @@ function resize() {
   const w = host.clientWidth, h = host.clientHeight;
   hidden = !w || !h;
   if (hidden) return; // map hidden (data/about pages): keep the framebuffer, render nothing until shown
-  canvasH = h; cssH = h + insetB; labelKey = ''; sized = false;
+  labelKey = ''; sized = false;
   labelCanvas.width = Math.round(w * devicePixelRatio); labelCanvas.height = Math.round(h * devicePixelRatio);
   for (const m of lineMats) m.resolution.set(w, h);
   // On desktop the panel floats over the left of the map: shift the projection centre so that
   // flights and the overview centre in the part of the map people can see.
   const p = document.getElementById('panel')?.getBoundingClientRect(), hr = host.getBoundingClientRect();
   inset = p && p.width && p.right < hr.right - 200 ? Math.round(p.right - hr.left) : 0;
-  camera.aspect = (w + inset) / cssH;
-  if (inset || insetB) camera.setViewOffset(w + inset, cssH, 0, insetB, w, h); else camera.clearViewOffset();
+  // phones: the picture keeps one size and the panel covers more or less of it, down to where the page content starts
+  const lid = parseFloat(getComputedStyle(host.closest('main')).paddingTop);
+  insetB = stripH + (lid ? Math.max(0, Math.round(h - 22 - lid)) : 0); canvasH = h; cssH = h + insetB;
+  // the free part of the map changed with the page: glide to it (a new window size applies at once)
+  const same = live && live.w === w && live.h === h && !REDUCED;
+  if (same && glide?.to[0] === inset && glide.to[1] === insetB) return;
+  glide = same && (live.i !== inset || live.b !== insetB) ? { from: [live.i, live.b], to: [inset, insetB], t0: performance.now() } : null;
+  if (glide) dirty = true; else setInsets(inset, insetB);
+}
+let live = null, glide = null; const GLIDE = 520;
+const smooth = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+function setInsets(i, b) {
+  const w = host.clientWidth, h = host.clientHeight; live = { w, h, i, b };
+  camera.aspect = (w + i) / (h + b);
+  if (i || b) camera.setViewOffset(w + i, h + b, 0, b, w, h); else camera.clearViewOffset();
   camera.updateProjectionMatrix(); dirty = true;
 }
+// a shader value that changes over a moment instead of at once
+const eases = new Map();
+function ease(u, to, ms = 420, done = null) { if (REDUCED || !scene) { u.value = to; done?.(); dirty = true; return; } eases.set(u, { from: u.value, to, t0: performance.now(), ms, done }); dirty = true; }
 // the section strip covers the bottom of the map: centre views in what is left above it
-export const setBottomInset = (px) => { if (insetB !== px) { insetB = px; resize(); } };
+export const setBottomInset = (px) => { if (stripH !== px) { stripH = px; resize(); } };
 export const relayout = resize;
 
 // Adaptive resolution: while frames render back to back, drop the pixel ratio when
@@ -360,7 +383,7 @@ const MAX_PR = Math.min(devicePixelRatio, 2);
 let pr = MAX_PR, lastT = 0, prevRendered = false; const ft = [];
 // Each change resizes the drawing buffer (a hitch and a visible sharpness change), so: step down only after a
 // sustained slow spell, and step back up only once the view has been still for a moment.
-let stillSince = 0;
+let stillSince = 0, crawls = 0;
 const setPR = (v) => { if (v === pr) return; pr = v; ptUni.pr.value = pr; sized = false; dirty = true; };
 function adapt(now, rendered) {
   const d = now - lastT, cont = rendered && prevRendered; lastT = now; prevRendered = rendered;
@@ -368,18 +391,20 @@ function adapt(now, rendered) {
   stillSince = 0;
   if (!cont) { ft.length = 0; return; } // only judge back-to-back frames
   ft.push(d);
-  // a very slow GPU would need many seconds to draw 40 frames: judge it after 5 and go straight to the lowest sharpness
+  // a very slow GPU would need many seconds to draw 40 frames: judge it by the last 5 and go straight to the lowest sharpness
   // (the middle one of five, so a single long hitch does not count)
-  const crawl = ft.length === 5 && [...ft].sort((a, b) => a - b)[2] > 90;
+  const crawl = ft.length >= 5 && ft.slice(-5).sort((a, b) => a - b)[2] > 90;
   if (ft.length < 40 && !crawl) return;
   const m = ft.sort((a, b) => a - b)[ft.length >> 1]; ft.length = 0;
-  if (m > 28) { setPR(crawl ? 1 : Math.max(1, pr - 0.25)); ft.lowFor = 0; }
+  if (m > 28) { setPR(crawl ? 1 : Math.max(1, pr - 0.25)); ft.lowFor = crawl && ++crawls > 1 ? 3 : 0; } // crawled twice: stay there
 }
 
 function loop(now) {
   requestAnimationFrame(loop);
   if (document.hidden || hidden) { loop.last = 0; return; }
-  if (anim) { const p = Math.min(1, (now - anim.t0) / anim.ms); anim.step(p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2); if (p >= 1) { anim = null; scheduleDetail(); } dirty = true; }
+  if (glide) { const p = Math.min(1, (now - glide.t0) / GLIDE), e = smooth(Math.max(0, p)), g = glide; if (p >= 1) glide = null; setInsets(g.from[0] + (g.to[0] - g.from[0]) * e, g.from[1] + (g.to[1] - g.from[1]) * e); }
+  for (const [u, k] of eases) { const p = Math.min(1, Math.max(0, (now - k.t0) / k.ms)); u.value = k.from + (k.to - k.from) * p * p * (3 - 2 * p); if (p >= 1) { eases.delete(u); k.done?.(); } dirty = true; }
+  if (anim) { const p = Math.min(1, (now - anim.t0) / anim.ms); anim.step(smooth(Math.max(0, p))); if (p >= 1) { anim = null; lastView = [1, 0]; scheduleDetail(); } dirty = true; }
   const delta = Math.min(100, now - (loop.last || now)) || 0;
   inPlayback = true;
   const playing = onFrame?.(now);
@@ -417,6 +442,7 @@ function loop(now) {
     if (onView && (Math.abs(kmPerPx / lastView[0] - 1) > 0.01 || Math.abs(az - lastView[1]) > 0.005)) { lastView = [kmPerPx, az]; onView({ kmPerPx, azimuth: az }); }
   }
 }
+export const flying = () => !!anim;
 export const setOnView = (f) => { onView = f; dirty = true; };
 // turn the view back to north-up, keeping distance and tilt
 export function resetNorth() {
@@ -425,14 +451,15 @@ export function resetNorth() {
   anim = { t0: performance.now(), ms: REDUCED ? 1 : 700, step: (e) => { const a = a0 + da * e; camera.position.set(controls.target.x + r * Math.sin(a), camera.position.y, controls.target.z + r * Math.cos(a)); } };
 }
 
-// Follow a moving point (the flood front) until told to stop or until someone takes hold of the map.
+// Follow an area [west, south, east, north] that moves and grows (from the last water to the first) until told to stop or
+// until someone takes hold of the map.
 const LOW = [0, 0.62, 0.78]; // lower than the usual view, so the valleys show their depth
 let chase = null, chaseHeld = false, lastTiles = 0;
-export function follow(ll, dist) {
-  if (!ll) { chase = null; return; }
+export function follow(b, nearest = 110) {
+  if (!b) { chase = null; return; }
   if (REDUCED || chaseHeld || !scene) return;
-  chase ??= { at: new THREE.Vector3() }; chase.dist = dist;
-  const [x, z] = toXZ(...ll); chase.at.set(x, heightAt(...ll), z);
+  chase ??= { at: new THREE.Vector3() }; chase.dist = Math.max(nearest, fitDist(b) * 1.3);
+  const lon = (b[0] + b[2]) / 2, lat = (b[1] + b[3]) / 2, [x, z] = toXZ(lon, lat); chase.at.set(x, heightAt(lon, lat), z);
 }
 export const freeFollow = () => { chaseHeld = false; };
 export const followHeld = () => chaseHeld;
@@ -448,27 +475,25 @@ export function flyTo(lon, lat, dist = 120, ms = 1400, low = false) {
   anim = { t0: performance.now(), ms, step: (e) => { controls.target.lerpVectors(t0, t1, e); camera.position.copy(controls.target).add(off0.clone().lerp(off1, e)); } };
 }
 // show an area [west, south, east, north] in the part of the map that is not covered
-export function fitBounds([w, s, e, n], ms = 1400) {
+const fitDist = ([w, s, e, n]) => {
   const t = Math.tan((camera.fov * Math.PI) / 360), across = (host.clientWidth - inset) / cssH, down = (canvasH - insetB - 70) / cssH; // 70: the search box
-  const dist = Math.max(((n - s) * KM_PER_DEG_LAT * 0.8) / 2 / t / Math.max(0.2, down), ((e - w) * KX) / 2 / t / across) * 1.12;
-  flyTo((w + e) / 2, (s + n) / 2, Math.min(1100, Math.max(60, dist)), ms);
-}
+  return Math.min(1500, Math.max(60, Math.max(((n - s) * KM_PER_DEG_LAT * 0.8) / 2 / t / Math.max(0.2, down), ((e - w) * KX) / 2 / t / across) * 1.12));
+};
+export const fitBounds = (b, ms = 1400) => flyTo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, fitDist(b), ms);
 export function zoomBy(f) { if (!camera) return; chase = null; const o0 = camera.position.clone().sub(controls.target), d = THREE.MathUtils.clamp(o0.length() * f, controls.minDistance, controls.maxDistance) / o0.length(); anim = { t0: performance.now(), ms: REDUCED ? 1 : 420, step: (e) => camera.position.copy(controls.target).addScaledVector(o0, 1 + (d - 1) * e) }; }
 export const metresAt = (lon, lat) => (heightAt(lon, lat) / EXAG) * 1000;
 // distance that fits the whole country in the current view
 export function overview(ms = 1400) {
-  const visAspect = (host.clientWidth - inset) / (cssH || 1); // fit to the visible part, not under the panel
-  const tall = !inset && visAspect < 1; // a phone held upright: fill it with the middle of the country; beside a panel always show all of Nepal
-  const W = (BOX.e - BOX.w) * KX * (tall ? 0.98 : 1.13), hf = Math.atan(Math.tan(((camera.fov / 2) * Math.PI) / 180) * visAspect);
-  const d = Math.min(2600, Math.max(380, (W / 2 / Math.tan(hf)) * (tall ? 0.56 : 1)));
+  const across = (host.clientWidth - inset) / (cssH || 1); // fit to the visible part, not under the panel
+  const narrow = across < 0.75, W = (BOX.e - BOX.w) * KX * (narrow ? 1.07 : 1.13), d = Math.min(3200, Math.max(380, W / 2 / (Math.tan((camera.fov * Math.PI) / 360) * across)));
   controls.maxDistance = Math.max(1400, d * 1.1); // a narrow window needs to stand further back
-  flyTo(C.lon, C.lat - 0.2, d, ms);
+  flyTo(C.lon + (narrow ? 0.12 : 0), C.lat - 0.2, d, ms); // the south-east is nearer, so it reaches further out
 }
 
 // ---- point layers ----
 const ptUni = { rise: common.rise, pr: { value: 1 } };
-const ptVert = `uniform float rise; uniform float pr; attribute vec3 color; attribute float size; varying vec3 vC; varying float vA;
-void main(){ vC = color; vA = smoothstep(.85, 1., rise); vec3 p = position; p.y *= rise; vec4 mv = modelViewMatrix * vec4(p,1.);
+const ptVert = `uniform float rise, pr, show; attribute vec3 color; attribute float size; varying vec3 vC; varying float vA;
+void main(){ vC = color; vA = smoothstep(.85, 1., rise) * show; vec3 p = position; p.y *= rise; vec4 mv = modelViewMatrix * vec4(p,1.);
   gl_PointSize = 1.5 * size * pr * clamp(340. / -mv.z, .85, 2.2); gl_Position = projectionMatrix * mv;
   // compare depth as if a little nearer, so the slope behind a dot doesn't cut it in half (a real ridge still hides it)
   vec4 near = projectionMatrix * vec4(mv.xy, mv.z * .97, 1.); gl_Position.z = near.z / near.w * gl_Position.w; }`;
@@ -481,10 +506,10 @@ export function setPoints(name, items, colorOf, sizeOf = () => 9) {
   if (layers[name]) { scene.remove(layers[name].obj); layers[name].obj.geometry.dispose(); }
   const n = items.length, p = new Float32Array(n * 3), c = new Float32Array(n * 3), s = new Float32Array(n);
   items.forEach((it, k) => { const [x, z] = toXZ(...it.ll); p.set([x, heightAt(...it.ll) + 0.6, z], 3 * k); c.set(screenColor(colorOf(it)).toArray(), 3 * k); s[k] = sizeOf(it); });
-  const g = new THREE.BufferGeometry();
+  const g = new THREE.BufferGeometry(), { show, visible } = layers[name] || { show: { value: 1 }, visible: true };
   g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('size', new THREE.BufferAttribute(s, 1));
-  const obj = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: ptUni, vertexShader: ptVert, fragmentShader: ptFrag, transparent: true, depthTest: true }));
-  obj.renderOrder = 2; scene.add(obj); layers[name] = { obj, items, pos: p, visible: true }; dirty = true;
+  const obj = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { ...ptUni, show }, vertexShader: ptVert, fragmentShader: ptFrag, transparent: true, depthTest: true }));
+  obj.renderOrder = 2; scene.add(obj); obj.visible = visible; layers[name] = { obj, items, pos: p, visible, show }; dirty = true;
 }
 
 // ---- river network: screen-space lines (main rivers thicker), pickable by their cells ----
@@ -598,7 +623,10 @@ void main(){
 const scenarioInk = `
 const vec3 ink = vec3(27.,42.,50.) / 255.;
 const vec3 gold = vec3(255.,214.,10.) / 255.;
-const vec3 foam = vec3(1.,.992,.91);
+const vec3 foam = vec3(.95,.985,1.);
+const vec3 deep = vec3(12.,84.,196.) / 255.;   // the flood: a stronger blue than the rivers, so it stands out from them
+const vec3 water = vec3(48.,150.,255.) / 255.;
+const vec3 shore = vec3(5.,28.,58.) / 255.;
 uniform float uTime, uPrint, uFloodH, uRevealKm;`;
 
 const waterFrag = `${scenarioInk}
@@ -625,9 +653,9 @@ void main(){
   #endif
   if (coverage <= .0) discard;
   #ifndef CORE
-    gl_FragColor = vec4(ink, coverage);
+    gl_FragColor = vec4(shore, coverage);
   #else
-    if (paper) { gl_FragColor = vec4(gold, coverage); return; }
+    if (paper) { gl_FragColor = vec4(water, coverage); return; }
     float flow = vChannel.z - 10. * uTime;
     float turn = sin(flow * .81 + across * 3.2);
     float braid = sin(9. * across + turn + sin(flow * .5));
@@ -639,12 +667,12 @@ void main(){
     vec3 normal = normalize(vec3(ripple.x, 1., ripple.y));
     vec3 sun = normalize(vec3(-.5,.62,-.6));
     float glint = pow(max(0., dot(normal, normalize(sun + vec3(0.,1.,0.)))), 28.);
-    vec3 color = mix(vec3(242.,168.,0.) / 255., gold, .86 - .58 * across * across + .12 * turn);
+    vec3 color = mix(deep, water, .86 - .58 * across * across + .12 * turn);
     color = mix(color, foam, min(.94, .64 * glint + .57 * filament + .28 * smoothstep(.88, 1., crest)));
     #ifdef FLOOD
       float uncertain = 1. - smoothstep(-.6, .6, age.y);
       float chevron = smoothstep(.65, .98, crest);
-      color = mix(color, mix(vec3(1.,.941,.651), foam, chevron), uncertain);
+      color = mix(color, mix(vec3(.62,.83,1.), foam, chevron), uncertain);
       float bore = max(1. - smoothstep(0., 7., abs(age.x)), .83 * (1. - smoothstep(0., 5., abs(age.y))));
       color = mix(color, foam, bore * (.85 + .15 * wake));
       coverage *= 1. - .12 * uncertain * (1. - max(chevron, bore));
@@ -767,7 +795,12 @@ function paintLabels(lctx, s, w, h, dist, maxN = 90, paper = false) {
   lctx.globalAlpha = 1;
   return drawn;
 }
-export function showLayer(name, on) { if (layers[name]) { layers[name].obj.visible = on; layers[name].visible = on; dirty = true; } }
+export function showLayer(name, on) {
+  const L = layers[name]; if (!L || L.visible === on) return;
+  L.visible = on; dirty = true;
+  if (!L.show) { L.obj.visible = on; return; } // rivers
+  if (on) L.obj.visible = true; ease(L.show, on ? 1 : 0, 380, () => { L.obj.visible = L.visible; });
+}
 
 // ---- picking: nearest visible point within 22 px, else ground position ----
 function pickHandlers(el) {
@@ -833,7 +866,7 @@ function shockPatch(centre) {
 
 let fault = null, shock = null;
 export function setShaking(mag, a, b) {
-  uni.mag.value = mag; uni.overlayOn.value = 1; scheduleDetail();
+  uni.mag.value = mag; eases.delete(uni.overlayOn); uni.overlayOn.value = 1; scheduleDetail();
   uni.rupA.value.set(...toXZ(...a)); uni.rupB.value.set(...toXZ(...b));
   if (fault) removeOverlay(fault);
   if (shock) removeOverlay(shock);
@@ -853,7 +886,7 @@ export const clearShaking = () => {
   if (fault) removeOverlay(fault);
   if (shock) removeOverlay(shock);
   fault = shock = null;
-  uni.overlayOn.value = 0; scheduleDetail(); dirty = true;
+  if (uni.overlayOn.value) ease(uni.overlayOn, 0, 420, scheduleDetail); // the colours fade as the page changes
 };
 
 let pathObj = null, marker = null;
@@ -913,21 +946,21 @@ float pulse(float distancePx, float phase){
 void main(){
   if (uPrint > .5) discard;
   float radial = length(local), size = 8.;
-  vec3 core = gold, rim = ink;
+  vec3 core = water, rim = foam;
   #ifdef TRACE
     size = 4.5 + 2. * uPulse;
-    core = mix(gold, foam, uPulse * (1. - smoothstep(0., size, radial)));
+    core = mix(water, foam, uPulse * (1. - smoothstep(0., size, radial)));
   #else
     if (uFloodH < 0.) discard;
     #ifdef LATE
-      core = ink; rim = gold;
+      core = shore; rim = water;
     #endif
   #endif
   float phase = uTime * .72;
   float shock = uPulse * (pulse(radial, fract(phase)) + pulse(radial, fract(phase + .5)));
   vec3 color = mix(core, rim, smoothstep(size - 2.9, size - 1.9, radial));
   float disc = 1. - smoothstep(size - .6, size + .6, radial);
-  gl_FragColor = vec4(mix(ink, color, disc), max(disc, .64 * shock));
+  gl_FragColor = vec4(mix(foam, color, disc), max(disc, .64 * shock));
 }`;
 function beacon(defines) {
   return overlayMesh(new THREE.PlaneGeometry(), 6, beaconVert, beaconFrag, defines,
@@ -946,6 +979,21 @@ export function setFronts(early, late) {
   waterDirty = true;
 }
 export const hideFronts = () => setFronts(null, null);
+
+// Shaders take time to build, and a layer's first frame waits for them. Build them all while the page is idle, and keep one
+// of each, so opening a scenario never makes the page change stumble.
+let warm = null;
+export function warmUp() {
+  if (warm || !scene) return;
+  warm = new THREE.Group();
+  const g = new THREE.PlaneGeometry(), add = (...a) => overlayMesh(g, 0, ...a, motion, warm);
+  for (const kind of ['TRACE', 'FLOOD']) { add(ribbonVert, waterFrag, { [kind]: 1 }); add(ribbonVert, waterFrag, { [kind]: 1, CORE: 1 }); }
+  add(ribbonVert, waterFrag, { ROUTE: 1 }); add(ribbonVert, faultFrag, { FAULT: 1 }); add(vert, shockFrag, {});
+  for (const d of [{}, { TRACE: 1 }, { LATE: 1 }]) add(beaconVert, beaconFrag, d);
+  if (!marker) { setMarker([84, 28]); hideMarker(); }
+  return Promise.all([renderer.compileAsync(warm, camera, waterScene), renderer.compileAsync(scene, camera)])
+    .then(() => { for (const p of renderer.info.programs) { p.getUniforms(); p.getAttributes(); } }); // asked at first use otherwise, which waits for the GPU
+}
 
 // ---- print: a north-up, straight-down map of an area, with place names, scale bar and north arrow ----
 // Not a copy of the screen: the screen view is tilted, cropped by the sheet and has no scale.

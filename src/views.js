@@ -135,7 +135,7 @@ function arrivalChart(res, rows) {
     marks += `<line x1="${x}" x2="${x}" y1="${Y(q.arrivalH[0])}" y2="${y - 7}" class="t"/><circle cx="${x}" cy="${y}" r="7"/><text x="${x}" y="${y + 3.3}" text-anchor="middle" class="n">${num(i + 1)}</text>`;
   });
   const H = bot + 30 + Math.max(1, lanes.length) * 15 + 14;
-  return `<figure class="rp-chart print-only"><figcaption><b>${t('rp.chart')}</b><span>${swatch('band', '#FFD60A')}${t('rp.early')} – ${t('rp.late')}</span><span>${t('rp.chartNote')}</span></figcaption>
+  return `<figure class="rp-chart print-only"><figcaption><b>${t('rp.chart')}</b><span>${swatch('band', SCENARIO.water)}${t('rp.early')} – ${t('rp.late')}</span><span>${t('rp.chartNote')}</span></figcaption>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t('rp.chart')}">${grid}
     <path d="${band}" class="band"/><path d="${line(1)}" class="late"/><path d="${line(0)}" class="early"/>
     <line x1="${l}" x2="${W - r}" y1="${bot}" y2="${bot}" class="a"/>${marks}
@@ -213,7 +213,7 @@ async function traceRiver(el, ll, live) {
   const names = [...new Set(gauges.map((g) => riverOf(g.r.name)))];
   const near = placesAlong(path).filter((x) => x.p.t === 'm').slice(0, 8);
   const lakes = lakesThrough(cell), end = path.at(-1);
-  el.innerHTML = `<div class="callout scenario" style="--sel:${SCENARIO.ink}">
+  el.innerHTML = `<div class="callout scenario" style="--sel:${SCENARIO.water}">
     <h3>${names.length ? esc(names[0]) : t('river.unnamed')}</h3>
     ${fields([[t('river.length'), `${num(end.km)} ${t('km')}`], [t('river.drop'), `${num(path[0].z)} ${t('m')} ${t('river.to')} ${num(end.z)} ${t('m')}`],
       names.length > 1 && [t('river.becomes'), names.map(esc).join(', ')], near.length && [t('river.near'), near.map((x) => esc(name(x.p))).join(', ')]])}
@@ -224,7 +224,7 @@ async function traceRiver(el, ll, live) {
     <p class="note">${t('river.ends')}</p></div>`;
   el.querySelectorAll('[data-lake]').forEach((b) => (b.onclick = () => openLakeScenario(LAKES.find((l) => l.id === b.dataset.lake))));
   RT = { t: 0, last: 0, km: end.km };
-  map.clearPath(); map.setTrace(path.map((q) => q.ll)); map.setMarker(ll, SCENARIO.ink);
+  map.clearPath(); map.setTrace(path.map((q) => q.ll)); map.setMarker(ll, SCENARIO.water);
   if (path.length > 2) {
     showStrip(riverSection(path, stripPlaces(placesAlong(path)))); strip?.draw({ early: 0 });
     stripText(names.length ? names[0] : t('river.unnamed'), tf('cut.fall', num(end.km), num(path[0].z), num(end.z)));
@@ -506,9 +506,9 @@ const glofView = {
     const rate = t0 / 9 + (Math.max(0, t1 - t0) / 5 - t0 / 9) * Math.min(1, Math.max(0, (G.t - 0.9 * t0) / Math.max(1e-6, 0.2 * t0)));
     G.t = Math.min(t1, G.t + dt * Math.max(rate, t0 / 9));
     map.setPathTime(G.t); syncFronts();
-    // the camera travels with the first water, then steps back to show the whole path
-    if (G.t < t0) map.follow(frontAt(0), 150); else if (!G.whole) { G.whole = true; map.follow(null); if (!map.followHeld()) wholePath(2200); }
-    if (G.t >= t1) { G.playing = false; syncPlay(); }
+    // the camera keeps both fronts in view, from the last water to the first, and ends on the whole path
+    if (G.t < t0) map.follow(between()); else if (!G.whole) { G.whole = true; map.follow(null); if (!map.followHeld()) wholePath(2200); }
+    if (G.t >= t1) { G.playing = false; if (map.followHeld()) wholePath(1800); syncPlay(); }
     syncTime();
     return true;
   },
@@ -522,6 +522,8 @@ function frontAt(k) {
   const a = res[i], b = res[i + 1], f = Math.min(1, Math.max(0, (G.t - a.arrivalH[k]) / Math.max(1e-6, b.arrivalH[k] - a.arrivalH[k])));
   return [a.ll[0] + (b.ll[0] - a.ll[0]) * f, a.ll[1] + (b.ll[1] - a.ll[1]) * f];
 }
+// the area from the latest front (the lake, until it sets off) to a little ahead of the earliest one, since the camera takes a moment to follow
+const between = () => { const a = kmAt(1), b = kmAt(0, G.t + G.res.at(-1).arrivalH[0] / 9); return boundsOf([frontAt(1), frontAt(0), ...G.res.filter((q) => q.km >= a && q.km <= b).map((q) => q.ll)].filter(Boolean)); };
 const wholePath = (ms = 1400) => map.fitBounds(boundsOf(G.res.map((q) => q.ll)), ms);
 const syncFronts = () => map.setFronts(frontAt(0), frontAt(1));
 async function run(el, live) {
@@ -556,7 +558,7 @@ function toggleGlofPlay() {
   if (G.playing) { G.playing = false; map.follow(null); syncPlay(); return; }
   mapIntoView().then(() => { if (G.t >= end) { G.t = 0; toLake(); } G.playing = true; G.last = 0; syncPlay(); });
 }
-const setTime = (h) => { G.t = h; G.playing = false; G.whole = true; map.follow(null); syncPlay(); map.setPathTime(G.t); syncTime(); syncFronts(); };
+const setTime = (h) => { G.t = h; G.playing = false; map.follow(null); if (!G.whole) { G.whole = true; wholePath(900); } syncPlay(); map.setPathTime(G.t); syncTime(); syncFronts(); };
 // a drag along the section moves the earliest front to that place
 function floodStrip() {
   showStrip(riverSection(G.res, [{ km: 0, name: name(G.lake), pri: 4 }, ...stripPlaces(G.rows)]), (km) => setTime(Math.max(1e-3, along(G.res, (q) => q.km, km, (q) => q.arrivalH[0]))),
@@ -564,7 +566,7 @@ function floodStrip() {
   const b = hudEl()?.querySelector('.hud-play'); if (b) { b.hidden = false; b.onclick = toggleGlofPlay; } syncPlay();
 }
 function clearResult(el) { G.res = null; G.playing = false; G.t = 0; el.querySelector('#out').innerHTML = ''; map.clearPath(); hideHud(); }
-const kmAt = (k) => along(G.res, (q) => q.arrivalH[k], G.t, (q) => q.km);
+const kmAt = (k, h = G.t) => along(G.res, (q) => q.arrivalH[k], h, (q) => q.km);
 function syncHudGlof() {
   const h = hudEl(); if (!h || h.hidden || !G?.res) return;
   const b = h.querySelector('.hud-play'), rows = G.rows || []; let hit = null;
@@ -587,10 +589,10 @@ function showResult(el) {
       { k: t('rp.peak'), v: fmtQ(res[0].peak), s: units },
       { k: t('rp.border'), v: `${fmtH(last.arrivalH[0])} – ${fmtH(last.arrivalH[1])}`, s: tf('rp.downstream', num(last.km)) },
       { k: t('rp.places'), v: num(rows.length - 1), s: t('rp.placesSub') }],
-    caption: t('rp.mapGlof'), legend: `${swatch('path', '#FFD60A')}${t('rp.path')}${swatch('dot', LAKE_RANK_COLOR[G.lake.rank])}${t('rp.lake')}${swatch('line', LAYER_COLOR.network || '#0A6787')}${t('rp.rivers')}` })}
+    caption: t('rp.mapGlof'), legend: `${swatch('path', SCENARIO.water)}${t('rp.path')}${swatch('dot', LAKE_RANK_COLOR[G.lake.rank])}${t('rp.lake')}${swatch('line', LAYER_COLOR.network || '#0A6787')}${t('rp.rivers')}` })}
     ${arrivalChart(res, rows)}
     <h2>${t('glof.result')}</h2>
-    <p class="fronts noprint"><span style="--c:${SCENARIO.ink}">${lang === 'ne' ? 'छिटो आइपुग्ने अग्रभाग' : 'Earliest front'}</span><span style="--c:${SCENARIO.late};--o:${SCENARIO.ink}">${lang === 'ne' ? 'ढिलो आइपुग्ने अग्रभाग' : 'Latest front'}</span></p>
+    <p class="fronts noprint"><span style="--c:${SCENARIO.water};--o:#fff">${lang === 'ne' ? 'छिटो आइपुग्ने अग्रभाग' : 'Earliest front'}</span><span style="--c:${SCENARIO.deep};--o:${SCENARIO.water}">${lang === 'ne' ? 'ढिलो आइपुग्ने अग्रभाग' : 'Latest front'}</span></p>
     <table class="arrive"><thead><tr><th>${t('glof.place')}</th><th>${t('glof.arrival')}</th><th>${t('glof.peak')}</th><th>${t('glof.depth')}</th></tr></thead>
     <tbody>${rows.map(({ p, q }, i) => `<tr><td><span class="rn print-only">${num(i + 1)}</span>${esc(name(p))}${q.z < js.PLAINS_M ? ' *' : ''}<small>${num(q.km)} ${t('km')}</small></td><td><span class="first">${fmtH(q.arrivalH[0])}</span> <small>– ${fmtH(q.arrivalH[1])}</small></td><td class="n">${num(Math.round(q.peak[0] / 10) * 10)} <small>– ${num(Math.round(q.peak[1] / 10) * 10)}</small></td><td class="n">${num(q.depth[0], 1)} <small>– ${num(q.depth[1], 1)}</small></td></tr>`).join('')}</tbody></table>
     <p class="note">${t('glof.ends')}</p>
@@ -699,7 +701,7 @@ function renderQuakeTable() {
     <section class="rp-groups print-only"><h2>${t('rp.groups')}</h2>${groups.map((g) => `<div class="rp-group"><h3>${swatch('dot', MMI_COLORS[g.k])}${ROMAN[g.k]} · ${t('quake.mmi.' + [10, 9, 8, 7, 6, 5, 4, 2].find((x) => g.k >= x))} <small>${t('rp.band')} ${ROMAN[g.lo]}–${ROMAN[g.hi]} · ${num(g.ds.length)}</small></h3>
       <p>${g.ds.map((d) => esc(name(d))).sort((a, b) => a.localeCompare(b, lang)).join(' · ')}</p></div>`).join('')}</section>
     <h2 class="noprint">${t('quake.result')}</h2>
-    <table class="noprint"><thead><tr><th>${t('quake.district')}</th><th>${t('quake.band')}</th><th>${t('quake.middle')}</th></tr></thead><tbody>
+    <table class="noprint shaking"><thead><tr><th>${t('quake.district')}</th><th>${t('quake.band')}</th><th>${t('quake.middle')}</th></tr></thead><tbody>
     ${dist.map(({ d, b }) => `<tr><td>${esc(name(d))}</td><td class="n">${mmiBand(b[0], b[2])}</td><td>${mmiWord(b[1])}</td></tr>`).join('')}</tbody></table>
     <h3>${t('assumptions')}</h3><ul class="note"><li>${A.model}</li><li>${A.rupture}: ${num(js.ruptureKm(Q.M))} ${t('km')}</li><li>±${A.spread} ${lang === 'ne' ? 'तीव्रता तह अनिश्चितता (अनुमानित)' : 'intensity level model spread (assumed)'}; ${lang === 'ne' ? 'माटो र उपत्यकाको प्रभाव समावेश छैन' : 'soil and basin effects not included'}</li></ul>
     <p class="noprint row">${shareBtn()}<button class="btn ghost" type="button" id="pr">${t('print')}</button></p>`;
@@ -742,13 +744,13 @@ const aboutView = {
   async enter(el) {
     plainMap();
     const ne = lang === 'ne';
-    el.innerHTML = `<h1>${t('about')}</h1><p class="opening">${ne ? 'यो नि:शुल्क, खुला स्रोतको साइटले नेपालको नदीको सतह, वर्षा, भूकम्प र बाढीको आधिकारिक तथ्यांक एउटै नक्सामा देखाउँछ, र हिमताल फुटे वा ठूलो भूकम्प गए के हुन सक्छ भनी हेर्न दिन्छ।' : 'This free, open-source site puts Nepal’s official river, rain, earthquake and flood records on one map, and lets you see what could happen if a glacial lake burst or a big earthquake hit.'}</p>
+    el.innerHTML = `<h1>${t('about')}</h1><p class="opening">${ne ? 'यो नि:शुल्क, खुला स्रोतको साइटले नेपालको नदीको सतह, वर्षा, भूकम्प र बाढीको आधिकारिक तथ्यांक एउटै नक्सामा देखाउँछ, र हिमताल फुटे वा ठूलो भूकम्प गए के हुन सक्छ भनी हेर्न दिन्छ।' : 'This free, open-source site puts Nepal’s official river, rain, earthquake and flood records on one map, and shows what a lake burst or big earthquake could do.'}</p>
     <section class="src"><h2>${t('nav.glof')}</h2><div class="prose">
-    <p>${ne ? 'नदीको बहाव दिशा (~५०० मि. को ग्रिड) पछ्याएर पानी बग्ने बाटो पत्ता लगाइन्छ। दुई प्रकाशित सूत्रले उच्चतम बहावको न्यूनतम र अधिकतम मान दिन्छन्। म्यानिङ समीकरणले हरेक अनिश्चित मानको छिटो र ढिलो छेउमा आइपुग्ने समय निकाल्छ।' : 'The water follows mapped river directions on a ~500 m grid. Two published formulas give the lowest and highest peak flow. Travel time uses a kinematic wave with Manning’s equation, run at the fast and slow ends of every uncertain input.'}</p>
-    <p>${ne ? 'Tsho Rolpa, Imja र Thulagi को आयतन सन् २००९ को सर्वेक्षणबाट लिइएको हो। अरू हिमतालको आयतन स्याटेलाइट तस्बिरमा नापिएको क्षेत्रफलबाट V = 0.104·A^1.42 सूत्रले निकालिन्छ र त्यसको ०.७ देखि १.५ गुणासम्म देखाइन्छ। सर्वेक्षण गरिएका तालमा यो सूत्रले ०–२७% कम देखाउँछ।' : 'The volumes of Tsho Rolpa, Imja Tsho and Thulagi were surveyed in 2009. For the other lakes, volume is estimated from the water area in satellite images with V = 0.104·A^1.42, and shown as 0.7 to 1.5 times that estimate. On the surveyed lakes the formula comes out 0–27% low.'}</p>
+    <p>${ne ? 'नदीको बहाव दिशा (~५०० मि. को ग्रिड) पछ्याएर पानी बग्ने बाटो पत्ता लगाइन्छ। दुई प्रकाशित सूत्रले उच्चतम बहावको न्यूनतम र अधिकतम मान दिन्छन्। म्यानिङ समीकरणले सबैभन्दा छिटो र ढिलो आइपुग्ने समय दिन्छ।' : 'The water follows mapped river directions (~500 m grid). Two published formulas give the lowest and highest peak flow, Manning’s equation the fastest and slowest arrival.'}</p>
+    <p>${ne ? 'Tsho Rolpa, Imja र Thulagi को आयतन सन् २००९ मा नापिएको हो। अरूको आयतन स्याटेलाइट तस्बिरको क्षेत्रफलबाट (V = 0.104·A^1.42) निकालेर ०.७ देखि १.५ गुणासम्म देखाइन्छ। नापिएका तालमा यो सूत्रले ०–२७% कम देखाउँछ।' : 'The volumes of Tsho Rolpa, Imja Tsho and Thulagi were surveyed in 2009. For the others it is estimated from the water area in satellite images (V = 0.104·A^1.42) and shown as 0.7 to 1.5 times that. On surveyed lakes this comes out 0–27% low.'}</p>
     </div></section><section class="src"><h2>${t('nav.quake')}</h2><div class="prose">
     <p>${ne ? 'कम्पनको तीव्रता Atkinson र Wald (२००७) को समीकरणबाट, सिधा फल्टसम्मको दूरी प्रयोग गरेर निकालिन्छ। फल्टको लम्बाइ Wells र Coppersmith (१९९४) अनुसार हुन्छ। माटो र उपत्यकाको प्रभाव समावेश छैन।' : 'Shaking comes from the Atkinson & Wald (2007) intensity equation, using the distance to a straight fault whose length follows Wells & Coppersmith (1994). Soil and valley effects are not included.'}</p>
-    <p class="note">${ne ? 'यी परिदृश्य सिकाइ र योजनाका लागि मात्र हुन्, पूर्वानुमान होइनन्।' : 'These are screening scenarios for learning and planning, not forecasts.'}</p>
+    <p class="note">${ne ? 'यी परिदृश्य सिकाइ र योजनाका लागि मात्र हुन्, पूर्वानुमान होइनन्।' : 'For learning and planning. These are not forecasts.'}</p>
     </div></section><p class="actions noprint"><a href="#/sources">${t('allSources')}</a><a href="${REPO}" target="_blank" rel="noopener">${ne ? 'GitHub मा स्रोत कोड' : 'Source code on GitHub'}</a></p>`;
   },
 };

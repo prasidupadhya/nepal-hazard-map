@@ -4,7 +4,7 @@
 import { MMI_COLORS } from './colors.js';
 import { mmiAW07, ROMAN } from './scenario.js';
 
-const INK = '#f1f6f6', SOFT = '#a9babd', GOLD = '#ffd60a', PALE = '#a98f1f', DARK = '#0f191d', WATER = '#8fdcf7';
+const INK = '#f1f6f6', SOFT = '#a9babd', FLOOD = '#3096ff', PALE = '#9fd0ff', DARK = '#0f191d', WATER = '#8fdcf7';
 const FONT = '"Hazard Sans", "Anek Devanagari", "Noto Sans Devanagari", system-ui, sans-serif';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const mmi = (M, km) => clamp(mmiAW07(M, km), 1, 10);
@@ -39,16 +39,16 @@ export function sectionStrip(canvas, onScrub) {
     c.beginPath(); c.moveTo(X(0), box.b); walls.forEach((p) => c.lineTo(x(p), y(p))); c.lineTo(X(spec.maxKm), box.b); c.closePath();
     const g = c.createLinearGradient(0, box.t, 0, box.b); g.addColorStop(0, 'rgba(235,245,248,.42)'); g.addColorStop(0.45, 'rgba(150,185,195,.2)'); g.addColorStop(1, 'rgba(150,185,195,.05)'); c.fillStyle = g; c.fill();
     c.beginPath(); c.moveTo(X(0), box.b); pts.forEach((p) => c.lineTo(x(p), y(p))); c.lineTo(X(spec.maxKm), box.b); c.closePath(); c.fillStyle = 'rgba(8,15,18,.62)'; c.fill();
-    // the river, then the flood on it: pale up to the earliest front, full gold up to the latest (as on the map)
+    // the river, then the flood on it: pale up to the earliest front, full blue up to the latest (as on the map)
     c.lineCap = 'round'; c.lineJoin = 'round';
     line(pts, x, (p) => y(p) - 1); c.strokeStyle = WATER; c.globalAlpha = 0.7; c.lineWidth = 1.6; c.stroke(); c.globalAlpha = 1;
     const part = (km) => { const cut = pts.filter((p) => p.km < km); if (km > 0) cut.push({ km, z: along(pts, (p) => p.km, km, (p) => p.z) }); return cut; };
-    const flow = (km, colour) => { const cut = part(km); if (cut.length < 2) return; line(cut, x, (p) => y(p) - 2.5); c.strokeStyle = colour; c.lineWidth = 4.5; if (colour === GOLD) { c.shadowColor = 'rgba(255,214,10,.55)'; c.shadowBlur = 10; } c.stroke(); c.shadowBlur = 0;
-      if (state.clock != null) { c.save(); c.setLineDash([5, 17]); c.lineDashOffset = -state.clock * 34; c.strokeStyle = 'rgba(255,253,232,.9)'; c.lineWidth = 1.5; c.stroke(); c.restore(); } };
-    flow(state.early ?? 0, state.late == null ? GOLD : PALE); if (state.late != null) flow(state.late, GOLD);
+    const flow = (km, colour) => { const cut = part(km); if (cut.length < 2) return; line(cut, x, (p) => y(p) - 2.5); c.strokeStyle = colour; c.lineWidth = 4.5; if (colour === FLOOD) { c.shadowColor = 'rgba(48,150,255,.65)'; c.shadowBlur = 10; } c.stroke(); c.shadowBlur = 0;
+      if (state.clock != null) { c.save(); c.setLineDash([5, 17]); c.lineDashOffset = -state.clock * 34; c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.5; c.stroke(); c.restore(); } };
+    flow(state.early ?? 0, state.late == null ? FLOOD : PALE); if (state.late != null) flow(state.late, FLOOD);
     names(spec.places, (p) => p.km <= (state.early ?? 0));
     const dot = (km, fill, rim) => { if (!(km > 0)) return; const px = X(km), py = Y(along(pts, (p) => p.km, km, (p) => p.z)) - 2.5; c.beginPath(); c.arc(px, py, 6, 0, 7); c.fillStyle = rim; c.fill(); c.beginPath(); c.arc(px, py, 3.6, 0, 7); c.fillStyle = fill; c.fill(); };
-    if (state.late != null) dot(state.late, DARK, GOLD); dot(state.early, GOLD, '#fff');
+    if (state.late != null) dot(state.late, DARK, FLOOD); dot(state.early, FLOOD, '#fff');
     text(spec.from, box.l - 6, Y(pts[0].z) + 4, { size: 11.5, fill: SOFT, align: 'right' }); text(spec.to, box.r + 9, Y(pts.at(-1).z) + 1, { size: 11.5, fill: SOFT });
   }
   function shaking() {

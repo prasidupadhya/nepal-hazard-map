@@ -35,8 +35,8 @@ phones, works in both languages, and prints a clean report.
 - **What if a glacial lake bursts?** All 47 potentially dangerous glacial lakes
   that would flood Nepal (ICIMOD 2020), each with a volume range. The flood is
   routed down the river to the Nepal border with arrival times, peak flow and
-  water depth as ranges. The map follows the water down the valley, and the river
-  section under it is the timeline: drag it.
+  water depth as ranges. The map keeps the earliest and the latest water in view,
+  then shows the whole path. The river section under it is the timeline: drag it.
 - **What if a big earthquake hits?** Choose the epicentre, magnitude and fault
   direction; see the likely shaking band for all 77 districts, and how the
   shaking fades with distance from the fault.
@@ -75,8 +75,9 @@ phones, works in both languages, and prints a clean report.
 | Earthquakes missing from NEMRC's feed, which stopped on 22 Aug 2025 | USGS (earthquake.usgs.gov) | USGS API, copied daily |
 | Flood, GLOF and earthquake damage reports | BIPAD (bipadportal.gov.np) | copied daily, archived by month |
 | Districts | Constitution of Nepal, Schedule 4 | `src/districts.js` |
-| Terrain | AWS Terrain Tiles (SRTM and others); Natural Earth outline | baked once by `scripts/bake-terrain.js`; the light and shadow by `scripts/bake-relief.js` |
-| Land colour | NASA Earth Observatory, Blue Marble Next Generation | baked once by `scripts/bake-relief.js` |
+| Terrain | AWS Terrain Tiles (SRTM and others) | baked once by `scripts/bake-terrain.js`; the light and shadow by `scripts/bake-relief.js` |
+| Outline of Nepal | Survey Department, official map of 2020 (Open Data Nepal) | `scripts/build-border.py`, then `scripts/bake-border.js` |
+| Land colour | ESA WorldCover, Sentinel-2 picture of 2021 | baked once by `scripts/bake-relief.js` |
 | River flow directions | HydroSHEDS 15″ (Lehner, Verdin & Jarvis 2008) | `scripts/bake-terrain.js`, `scripts/bake-rivers.js` |
 | Glacial lakes | ICIMOD (2020), Table 5.6 | `scripts/data/pdgl-icimod-2020.json` → `scripts/build-lakes.js` |
 | Lake volumes | ICIMOD (2011) surveys for 3 lakes; others from Sentinel-2 water area with Huggel et al. (2002) | `scripts/lake-areas.js` → `src/lakes.js` |

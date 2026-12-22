@@ -2,7 +2,6 @@
 // derived from SRTM and other public DEMs). Run: NODE_USE_ENV_PROXY=1 node scripts/bake-terrain.js
 import fs from 'node:fs';
 import sharp from 'sharp';
-import { feature } from 'topojson-client';
 import { fromFile } from 'geotiff';
 import { BOX, ROUTE, VIEW, D8 } from '../src/grid.js';
 
@@ -61,64 +60,10 @@ const acc = new Float32Array(N).fill(1), order = [];
 for (let k = 0; k < N; k++) if (!indeg[k]) order.push(k);
 for (let h = 0; h < order.length; h++) { const k = order[h], d = down[k]; if (d >= 0) { acc[d] += acc[k]; if (--indeg[d] === 0) order.push(d); } }
 if (order.length !== N) throw new Error('flow directions contain a cycle');
-// route.png: R,G = raw elevation (m), B = D8 code. Raw (not filled) elevation keeps lake-surface slopes honest.
-// B also carries NEPAL_BIT (16) for cells inside Nepal and NEAR_BIT (32) for cells within ~5 km of Nepal,
-// so traces can stop at the border (see tracePath in src/scenario.js).
-const topoN = JSON.parse(fs.readFileSync('node_modules/world-atlas/countries-10m.json'));
-const gN = feature(topoN, topoN.objects.countries).features.find((f) => f.properties.name === 'Nepal').geometry;
-const ringN = gN.type === 'Polygon' ? gN.coordinates[0] : gN.coordinates.flat()[0];
-const dN = 'M' + ringN.map(([lo, la]) => `${((lo - BOX.w) / ROUTE.step).toFixed(2)},${((BOX.n - la) / ROUTE.step).toFixed(2)}`).join('L') + 'Z';
-const inNepal = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${nx}" height="${ny}"><rect width="100%" height="100%" fill="#000"/><path d="${dN}" fill="#fff"/></svg>`)).greyscale().raw().toBuffer();
-const R5 = 11, rowNear = new Uint8Array(N), near = new Uint8Array(N); // dilate the Nepal mask by R5 cells (separable)
-for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let v = 0; for (let d = -R5; d <= R5 && !v; d++) { const q = i + d; if (q >= 0 && q < nx && inNepal[j * nx + q] >= 128) v = 1; } rowNear[j * nx + i] = v; }
-for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let v = 0; for (let d = -R5; d <= R5 && !v; d++) { const q = j + d; if (q >= 0 && q < ny && rowNear[q * nx + i]) v = 1; } near[j * nx + i] = v; }
+// R,G = raw elevation (m), B = D8 code. Raw (not filled) elevation keeps lake-surface slopes honest.
 const rbuf = Buffer.alloc(N * 3);
-for (let k = 0; k < N; k++) { const e = Math.round(z[k]); rbuf[3 * k] = e >> 8; rbuf[3 * k + 1] = e & 255; rbuf[3 * k + 2] = dir[k] | (inNepal[k] >= 128 ? 16 : 0) | (near[k] ? 32 : 0); }
-// full grid = test oracle only (2.7 MB); the site loads 64×64 tiles instead
+for (let k = 0; k < N; k++) { const e = Math.round(z[k]); rbuf[3 * k] = e >> 8; rbuf[3 * k + 1] = e & 255; rbuf[3 * k + 2] = dir[k]; }
 await sharp(rbuf, { raw: { width: nx, height: ny, channels: 3 } }).png({ compressionLevel: 9 }).toFile('test/fixtures/route-full.png');
-const TS = 64, ntx = Math.ceil(nx / TS), nty = Math.ceil(ny / TS);
-fs.rmSync(OUT + 'route', { recursive: true, force: true }); fs.mkdirSync(OUT + 'route', { recursive: true });
-for (let ty = 0; ty < nty; ty++) for (let tx = 0; tx < ntx; tx++) {
-  const w = Math.min(TS, nx - tx * TS), h = Math.min(TS, ny - ty * TS), b = Buffer.alloc(w * h * 3);
-  for (let y = 0; y < h; y++) rbuf.copy(b, y * w * 3, ((ty * TS + y) * nx + tx * TS) * 3, ((ty * TS + y) * nx + tx * TS + w) * 3);
-  await sharp(b, { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 9 }).toFile(`${OUT}route/${tx}_${ty}.png`);
-}
-// For each tile, every tile that a flow path starting in it can visit before it stops.
-const tileOf = (c) => Math.floor((c % nx) / TS) + Math.floor(Math.floor(c / nx) / TS) * ntx;
-// stop(k): where a path ends.
-function tilesDownstream(stop) {
-  const memo = new Map(); // entry cell -> Set of tiles visited from there
-  const fromCell = (c0) => {
-    const chain = []; let c = c0, set = null;
-    while (true) {
-      if (memo.has(c)) { set = memo.get(c); break; }
-      chain.push(c); const t = tileOf(c);
-      let k = c, out = -1;
-      while (true) { // walk inside tile t
-        if (!dir[k] || stop(k)) break;
-        const [dx, dy] = D8[dir[k] - 1], n = k + dy * nx + dx;
-        if (tileOf(n) !== t) { out = n; break; }
-        k = n;
-      }
-      if (out < 0) { set = new Set(); break; }
-      c = out;
-    }
-    for (let q = chain.length - 1; q >= 0; q--) { set = new Set(set); set.add(tileOf(chain[q])); memo.set(chain[q], set); }
-    return set;
-  };
-  const res = {};
-  for (let ty = 0; ty < nty; ty++) for (let tx = 0; tx < ntx; tx++) {
-    const all = new Set();
-    for (let y = ty * TS; y < Math.min(ny, ty * TS + TS); y++) for (let x = tx * TS; x < Math.min(nx, tx * TS + TS); x++) for (const t of fromCell(y * nx + x)) all.add(t);
-    res[tx + ty * ntx] = [...all].sort((a, b) => a - b);
-  }
-  return res;
-}
-// Same stop as tracePath's: in the Indian plains more than ~5 km from Nepal (paths that left Nepal end before that).
-const downBorder = tilesDownstream((k) => !near[k] && z[k] < 400);
-fs.writeFileSync(OUT + 'route/index.json', JSON.stringify({ size: TS, ntx, nty, down: downBorder }));
-const mean = (o) => (Object.values(o).reduce((a, d) => a + d.length, 0) / (ntx * nty)).toFixed(1);
-console.log('route tiles', ntx * nty, 'mean tiles to the border', mean(downBorder));
 
 // 3. view grid heights for the 3D mesh (display only): 8-bit, value = round(√h · 2.68),
 // so steps are ≤ 8 m below 500 m and ≤ 30 m on the highest peaks. Scenario maths use route tiles.
@@ -126,6 +71,7 @@ const v = grid(VIEW), vbuf = Buffer.alloc(VIEW.nx * VIEW.ny);
 for (let k = 0; k < v.length; k++) vbuf[k] = Math.min(255, Math.round(Math.sqrt(v[k]) * 2.68));
 await sharp(vbuf, { raw: { width: VIEW.nx, height: VIEW.ny, channels: 1 } }).png({ compressionLevel: 9 }).toFile(OUT + 'height.png');
 
-// 4. the outline of Nepal, for the border line and the mask that lights the country (the colours: scripts/bake-relief.js)
-fs.writeFileSync(OUT + 'border.json', JSON.stringify(ringN.map(([a, c]) => [+a.toFixed(4), +c.toFixed(4)])));
 console.log('ok', { tilesPx: [TW, TH], route: [nx, ny], view: [VIEW.nx, VIEW.ny] });
+
+// 4. mark which cells lie in Nepal and cut the routing grid into tiles
+await import('./bake-border.js');

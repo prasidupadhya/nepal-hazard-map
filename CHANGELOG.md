@@ -12,18 +12,25 @@
 - **New design:** the map fills the screen on every page, and everything else
   floats on it: one panel, one row of navigation, and a tab bar on phones. New
   typefaces for English and Nepali.
-- **New map:** satellite colour from NASA's Blue Marble with soft shadows baked
+- **Nepal's official map of 2020**, from the Survey Department, with Limpiyadhura,
+  Kalapani and Lipulekh. Flood paths end at this border too.
+- **New map:** satellite colour of 2021 (Sentinel-2) with soft shadows baked
   from the elevation model, Nepal lit and its neighbours dimmed, smooth rivers,
   named peaks, and close-up terrain that matches the overview, without seams.
 - **The map and the lists work together:** the layer switches show the current
   reading, and picking a row flies the map to that place.
-- **New scenario animations:** the camera follows the flood down the valley, and a
-  section under the map shows the river bed, the places reached and the time (drag
-  it to move through the flood). An earthquake shows how shaking fades with
-  distance and which cities the wave has passed.
+- **Lake burst:** the water is blue. The camera keeps the earliest and the latest
+  front in view, and ends on the whole flooded path.
+- **Smooth page changes:** the panel, the menu and the map glide to their new
+  places, and layers fade in and out.
+- English and Nepali use the same text sizes, line heights and layout.
+- **New scenario animations:** a section under the map shows the river bed, the
+  places reached and the time (drag it to move through the flood). An earthquake
+  shows how shaking fades with distance and which cities the wave has passed.
 - The map page opens with the answer: whether any river gauge is at warning level.
 - Fixed: gauge bars compared level with warning level as a ratio, so gauges that
   report height above sea level looked almost full. They now show the metres left.
+- Fixed: the map turned white when a phone took back its graphics memory.
 - Fixed: the printed data report left out the gauges in closed basins.
 - Fixed: gauges with no published warning level were counted as "below warning".
 - Fixed: after a failed download, a river trace, a lake burst or "Load older"

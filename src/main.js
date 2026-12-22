@@ -7,13 +7,14 @@ import { ICON } from './icons.js';
 
 // The river network is the only layer on at first; the rest are a tap away in the panel.
 export const state = { latest: null, places: [], rivers: null, layers: { network: true, lakes: false, rivers: false, rain: false, quakes: false, incidents: false }, view: null };
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s) => document.querySelector(s);
 export const panel = $('#panel');
 
 // Colours on the map: hazard levels use amber/red only.
 export const LAYER_COLOR = { network: '#8fdcf7', rivers: '#4fc3ee', rain: '#a9b4ff', quakes: '#ffab91', lakes: '#ff7b6e', incidents: '#cfd8dc' };
-// Scenario gold: only what a scenario or a trace draws uses it, so it never blends with the base map
-export const SCENARIO = { ink: '#FFD60A', late: '#14232A' };
+// Scenarios: gold for an earthquake, water blue for a flood or a trace (stronger than the rivers), so neither blends with the base map
+export const SCENARIO = { ink: '#FFD60A', water: '#3096FF', deep: '#051C3A' };
 export const LAKE_RANK_COLOR = { I: '#ff5f50', II: '#ffb84a', III: '#d9e2e3' };
 const riverColor = (r) => (r.status === 'DANGER LEVEL' ? '#ff5f50' : r.status === 'WARNING LEVEL' ? '#ffb84a' : LAYER_COLOR.rivers);
 
@@ -49,7 +50,7 @@ function onView({ kmPerPx, azimuth }) {
   if ($('#scalelabel').textContent !== label) $('#scalelabel').textContent = label;
   $('#northbtn svg').style.transform = `rotate(${azimuth.toFixed(3)}rad)`;
   // rivers smaller than 250 km²: fetched the first time someone zooms in close on the map view (not in scenarios)
-  if (kmPerPx < 0.35 && state.rivers && !state.rivers.small && !state.view?.quiet) {
+  if (kmPerPx < 0.35 && state.rivers && !state.rivers.small && !state.view?.quiet && !map.flying()) {
     state.rivers.small = decodeRivers('terrain/rivers-small.json').then((j) => {
       const all = state.rivers.polys.concat(j.polys); state.rivers.polys = all;
       all.forEach((pl, i) => pl.cells.forEach((c) => state.rivers.cellReach.has(c) || state.rivers.cellReach.set(c, i)));
@@ -98,15 +99,33 @@ function choose(p) {
 // ---------- router ----------
 function markNav() {
   const v = location.hash.split('/')[1] || 'map';
-  document.querySelectorAll('#nav a').forEach((a) => (a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  document.querySelectorAll('#nav a').forEach((a) => {
+    if (a.dataset.v !== v) return a.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page'); // the white pill slides to it
+    $('#nav').style.setProperty('--x', a.offsetLeft + 'px'); $('#nav').style.setProperty('--w', a.offsetWidth + 'px');
+  });
 }
+addEventListener('resize', markNav); document.fonts?.ready.then(markNav);
 let gen = 0;
-export async function route() {
+export async function route(reset = false) {
   const key = location.hash.split('/')[1] || 'map', v = VIEWS[key] || VIEWS.map, my = ++gen;
   markNav();
-  const was = state.view; was?.leave?.();
+  const was = state.view, moves = was && was !== v && !REDUCED;
+  if (moves) { // the old page steps out, then the new one comes in while the panel and the map glide to their new places
+    panel.classList.remove('in'); panel.classList.add('out'); await new Promise((r) => setTimeout(r, 130)); if (my !== gen) return;
+  }
+  was?.leave?.();
+  const from = panel.getBoundingClientRect().top;
   state.view = v;
-  document.body.dataset.view = VIEWS[key] ? key : 'map'; map.relayout(); // the panel's width decides where the map is centred
+  document.body.dataset.view = VIEWS[key] ? key : 'map';
+  if (reset && !(was === v && v === VIEWS.data)) { panel.scrollTop = 0; scrollTo(0, 0); } // a new page starts at the top; another list on the data page keeps its place
+  map.relayout(); // the panel's width decides where the map is centred
+  panel.classList.remove('out');
+  if (moves) {
+    panel.classList.add('in'); clearTimeout(route.done); route.done = setTimeout(() => panel.classList.remove('in'), 700);
+    const by = from - panel.getBoundingClientRect().top;
+    if (by && matchMedia('(max-width: 860px)').matches) panel.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.65, 0, .35, 1)' });
+  }
   if (was?.quiet && !v.quiet) map.overview();
   try { await v.enter(panel, () => my === gen); }
   catch (err) {
@@ -119,8 +138,7 @@ export async function route() {
   }
   if (my === gen) performance.mark('view:' + key);
 }
-// a new screen starts at the top: on phones the whole page scrolls, and the map must be in view again
-window.addEventListener('hashchange', () => { const was = state.view; route(); if (state.view === was && was === VIEWS.data) return; panel.scrollTop = 0; window.scrollTo(0, 0); }); // another list on the data page keeps its place
+window.addEventListener('hashchange', () => route(true));
 
 // ---------- place names on the map (current language) ----------
 export function drawLabels() {
@@ -182,7 +200,7 @@ export const dataReady = dataP;
 // map-only follow-ups wait on this; with no 3D map they simply never run (nothing else waits on it)
 export const mapReady = mapP.catch(() => new Promise(() => {}));
 // rivers are decoded when the browser is idle, so they never compete with the first frames
-export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); (window.requestIdleCallback || setTimeout)(() => loadRivers(), { timeout: 1500 }); });
+export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); (window.requestIdleCallback || setTimeout)(() => loadRivers().then(map.warmUp), { timeout: 1500 }); });
 // no 3D map (no WebGL, or it failed to start): everything else still works, and the map area says why
 mapP.catch(() => { document.body.classList.add('nogl'); const n = document.createElement('p'); n.className = 'nogl-note'; n.dataset.t = 'noMap'; n.textContent = t('noMap'); $('#stage').append(n); });
 ready.catch(() => {});
