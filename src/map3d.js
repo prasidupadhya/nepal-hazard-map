@@ -4,7 +4,7 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { BOX, VIEW, kmPerDegLon, KM_PER_DEG_LAT } from './grid.js';
+import { BOX, ROUTE, VIEW, cellLL, kmPerDegLon, KM_PER_DEG_LAT } from './grid.js';
 import { fetchPNG } from './png.js';
 import { MMI_COLORS } from './colors.js';
 import { ribbonGeometry, ribbonPoint } from './ribbon.js';
@@ -22,7 +22,7 @@ const NET = 0.85; let netMinKm2 = 0; // scenario screens show only main rivers, 
 export const setNetworkMin = (km2) => { netMinKm2 = km2; for (const o of netObjs) o.material.opacity = km2 ? 0.4 : NET; dirty = true; }; // faded behind scenarios
 let labelCanvas, lctx, labels = []; const labelW = new Map(), lineMats = [], netObjs = [];
 let hidden = false, labelKey = '';
-let inset = 0, insetB = 0, stripH = 0, canvasH = 1, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null;
+let inset = 0, insetB = 0, stripH = 0, canvasH = 1, cssH = 1, lastView = [1, 0], firstFrame = false, renderer, scene, camera, controls, terrain, heights, host, dirty = true, anim = null, onPick = null, onFrame = null, onView = null, followsRivers = null;
 const layers = {};
 // shared by terrain, points: rise = intro animation (0 → 1), fog follows camera distance
 const common = { rise: { value: REDUCED ? 1 : 0 }, fogNear: { value: 900 }, fogFar: { value: 2600 }, fogColor: { value: screenColor(NIGHT) } };
@@ -149,8 +149,8 @@ void main(){
   }
   gl_FragColor = vec4(mix(fogColor, base, keep(vUv, vXZ) * (1. - smoothstep(fogNear, fogFar, vDepth))), 1.);
 }`;
-export async function init(el, { onPick: pick, onFrame: frame } = {}) {
-  host = el; onPick = pick; onFrame = frame;
+export async function init(el, { onPick: pick, onFrame: frame, followsRivers: follows } = {}) {
+  host = el; onPick = pick; onFrame = frame; followsRivers = follows;
   // some old phones and locked-down browsers have no WebGL: say so instead of failing noisily
   const probe = document.createElement('canvas');
   if (!(probe.getContext('webgl2') || probe.getContext('webgl'))) throw new Error('no-webgl');
@@ -528,28 +528,65 @@ export function simplify(pts, tol) {
   }
   return pts.filter((_, k) => keep[k]);
 }
-// polys: [{ pts: [[lon, lat], …], km2 }]; picking reports { poly, i, ll }.
+// polys: [{ pts: [[lon, lat], …], cells: [grid cell, …], km2 }], both in the direction of flow.
 export function setRiverNetwork(polys) {
   for (const o of netObjs) { scene.remove(o); o.geometry.dispose(); }
   netObjs.length = 0;
-  const pick = [], items = [];
+  const reaches = reachesNepal(polys);
   // smaller rivers only when zoomed in: at the national view they are sub-pixel clutter
   for (const [minKm2, maxKm2, width, color, maxDist] of [[25, 250, 0.9, 0x6fc3e0, 300], [250, 1000, 1.1, 0x79cbe7, 520], [1000, 5000, 1.15, 0x7fd0ec, Infinity], [5000, Infinity, 1.9, 0x9be2fb, Infinity]]) {
-    const seg = [], col = [], full = new THREE.Color(color).toArray(), night = new THREE.Color(NIGHT).toArray();
+    const seg = [], col = [], owner = [], full = new THREE.Color(color).toArray(), night = new THREE.Color(NIGHT).toArray();
     polys.forEach((pl, pi) => {
       if (pl.km2 < minKm2 || pl.km2 >= maxKm2) return;
-      const lift = (ll) => { const [x, z] = toXZ(...ll); return [x, heightAt(...ll) + 0.45, z]; }, xyz = pl.pts.map(lift);
-      const line = simplify(bend(bend(pl.pts)), 0.0012), at = line.map(lift); // every piece costs a slow GPU, so the near-straight ones are joined again
-      for (let k = 1; k < at.length; k++) { for (const q of [k - 1, k]) seg.push(at[q][0], at[q][1], at[q][2]); const c = inNepal(...line[k]) ? full : full.map((v, q) => night[q] + (v * 0.16 - night[q]) * landEdge(at[k])); col.push(...c, ...c); } // outside Nepal the rivers step back with the land
-      xyz.forEach((v, i) => { pick.push(...v); items.push({ poly: pi, i, ll: pl.pts[i] }); });
+      const lift = (ll) => { const [x, z] = toXZ(...ll); return [x, heightAt(...ll) + 0.45, z]; };
+      const line = simplify(bend(bend(pl.pts)), 0.0012), at = line.map(lift), last = reaches[pi] ? Infinity : line.findLastIndex((ll) => inNepal(...ll)); // every piece costs a slow GPU, so the near-straight ones are joined again
+      for (let k = 1; k < at.length; k++) { for (const q of [k - 1, k]) seg.push(at[q][0], at[q][1], at[q][2]); const inside = inNepal(...line[k]), seen = inside ? 1 : landEdge(at[k]); owner.push(k <= last && seen > 0.5 ? pi : -1); const c = inside ? full : full.map((v, q) => night[q] + (v * 0.16 - night[q]) * seen); col.push(...c, ...c); } // outside Nepal the rivers step back with the land
     });
     const g = new LineSegmentsGeometry(); g.setPositions(seg); g.setColors(col);
     const m = new LineMaterial({ vertexColors: true, linewidth: width, transparent: true, opacity: NET, depthTest: true });
     m.resolution.set(host.clientWidth || 1, host.clientHeight || 1); lineMats.push(m);
-    const o = new LineSegments2(g, m); o.renderOrder = 1; o.visible = false; o.userData.maxDist = maxDist; o.userData.minKm2 = minKm2; scene.add(o); netObjs.push(o);
+    const o = new LineSegments2(g, m); o.renderOrder = 1; o.visible = false; o.userData.maxDist = maxDist; o.userData.minKm2 = minKm2; o.userData.seg = new Float32Array(seg); o.userData.owner = owner; scene.add(o); netObjs.push(o);
   }
-  layers.network = { obj: netObjs[0], items, pos: new Float32Array(pick), visible: layers.network?.visible ?? true };
+  layers.network = { obj: netObjs[0], items: [], pos: [], visible: layers.network?.visible ?? true }; // picked along its lines: see riverAt
   dirty = true;
+}
+// For each river: does the water leaving its last cell go on into Nepal? (A river that never does has no path to follow.)
+function reachesNepal(polys) {
+  const at = new Map(), exit = polys.map((pl) => pl.cells.findLastIndex((c) => inNepal(...cellLL(ROUTE, c % ROUTE.nx, Math.floor(c / ROUTE.nx)))));
+  polys.forEach((pl, p) => pl.cells.forEach((c, k) => k < pl.cells.length - 1 && at.set(c, [p, k])));
+  const out = [];
+  const go = (p) => { if (out[p] !== undefined) return out[p]; out[p] = false; const n = at.get(polys[p].cells.at(-1)); return (out[p] = !!n && (n[1] <= exit[n[0]] || go(n[0]))); };
+  polys.forEach((_, p) => go(p));
+  return out;
+}
+// The drawn river nearest to a point on the screen, anywhere along its line: { d: px away, item: { poly, ll } }.
+const pickM = new THREE.Matrix4();
+function riverAt(sx, sy, w, h, reach) {
+  const e = pickM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements, found = [];
+  for (const o of netObjs) {
+    if (!o.visible) continue;
+    const { seg: s, owner } = o.userData;
+    for (let k = 0; k < owner.length; k++) {
+      if (owner[k] < 0) continue;
+      const q = 6 * k, wa = e[3] * s[q] + e[7] * s[q + 1] + e[11] * s[q + 2] + e[15], wb = e[3] * s[q + 3] + e[7] * s[q + 4] + e[11] * s[q + 5] + e[15];
+      if (wa <= 0 || wb <= 0) continue; // behind the camera
+      const ax = ((e[0] * s[q] + e[4] * s[q + 1] + e[8] * s[q + 2] + e[12]) / wa + 1) * w / 2 - sx, bx = ((e[0] * s[q + 3] + e[4] * s[q + 4] + e[8] * s[q + 5] + e[12]) / wb + 1) * w / 2 - sx;
+      if ((ax > reach && bx > reach) || (ax < -reach && bx < -reach)) continue;
+      const ay = (1 - (e[1] * s[q] + e[5] * s[q + 1] + e[9] * s[q + 2] + e[13]) / wa) * h / 2 - sy, by = (1 - (e[1] * s[q + 3] + e[5] * s[q + 4] + e[9] * s[q + 5] + e[13]) / wb) * h / 2 - sy;
+      const dx = bx - ax, dy = by - ay, f = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(ax + dx * f, ay + dy * f);
+      if (d > reach) continue;
+      const g = (f * wa) / (wb + f * (wa - wb)); // the same point on the ground (halfway on the screen is not halfway there)
+      found.push({ d, poly: owner[k], at: [0, 1, 2].map((i) => s[q + i] + (s[q + 3 + i] - s[q + i]) * g) });
+    }
+  }
+  const hit = found.sort((a, b) => a.d - b.d).find((x) => !behindRidge(x.at));
+  return hit && { d: hit.d, item: { poly: hit.poly, ll: toLL(hit.at[0], hit.at[2]) } };
+}
+// is there higher ground between this point and the eye?
+function behindRidge([x, y, z]) {
+  const c = camera.position, len = Math.hypot(c.x - x, c.y - y, c.z - z);
+  for (let s = 3; s < len; s += 1.5) { const f = s / len, up = y + (c.y - y) * f; if (up > 9 * EXAG) return false; if (heightAt(...toLL(x + (c.x - x) * f, z + (c.z - z) * f)) > up + 0.6) return true; }
+  return false;
 }
 
 const waterScene = new THREE.Scene();
@@ -802,28 +839,41 @@ export function showLayer(name, on) {
   if (on) L.obj.visible = true; ease(L.show, on ? 1 : 0, 380, () => { L.obj.visible = L.visible; });
 }
 
-// ---- picking: nearest visible point within 22 px, else ground position ----
+// ---- picking: the nearest dot within 22 px, or a river if the page follows rivers, else the ground ----
+function pickAt(sx, sy, w, h, touch) {
+  const v = new THREE.Vector3(); let best = null, bd = 22;
+  for (const [name, L] of Object.entries(layers)) {
+    if (!L.visible) continue;
+    const a = L.pos;
+    for (let k = 0; k < L.items.length; k++) {
+      v.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]).project(camera);
+      if (v.z > 1) continue;
+      const d = Math.hypot(((v.x + 1) / 2) * w - sx, ((1 - v.y) / 2) * h - sy);
+      if (d < bd) { bd = d; best = { layer: name, item: L.items[k] }; }
+    }
+  }
+  // gauges stand on rivers: a tap on the dot itself means the gauge
+  const river = followsRivers?.() && !(best && bd < 9) && riverAt(sx, sy, w, h, touch ? 11 : 6);
+  return river && river.d < bd ? { layer: 'network', item: river.item } : best;
+}
 function pickHandlers(el) {
-  let down = null;
-  el.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
+  let down = null, over = null;
+  const at = (e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, r.width, r.height]; };
+  el.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; el.style.cursor = ''; });
   el.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6 || !onPick) return;
-    const r = el.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, v = new THREE.Vector3();
-    let best = null, bd = 22;
-    for (const [name, L] of Object.entries(layers)) {
-      if (!L.visible) continue;
-      const a = L.pos;
-      for (let k = 0; k < L.items.length; k++) {
-        v.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]).project(camera);
-        if (v.z > 1) continue;
-        const d = Math.hypot(((v.x + 1) / 2) * r.width - sx, ((1 - v.y) / 2) * r.height - sy);
-        if (d < bd) { bd = d; best = { layer: name, item: L.items[k] }; }
-      }
-    }
+    const [sx, sy, w, h] = at(e), best = pickAt(sx, sy, w, h, e.pointerType !== 'mouse');
     if (best) return onPick(best);
-    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((sx / r.width) * 2 - 1, -(sy / r.height) * 2 + 1), camera);
+    if (followsRivers?.()) return; // empty land
+    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((sx / w) * 2 - 1, -(sy / h) * 2 + 1), camera);
     const hit = ray.intersectObject(terrain)[0];
     if (hit) onPick({ ground: toLL(hit.point.x, hit.point.z) });
+  });
+  // a mouse shows a hand wherever a click opens something (at most once per frame)
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || e.buttons) return;
+    if (!over) requestAnimationFrame(() => { el.style.cursor = followsRivers?.() && !anim && pickAt(...at(over)) ? 'pointer' : ''; over = null; });
+    over = e;
   });
 }
 

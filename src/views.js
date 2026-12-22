@@ -3,7 +3,7 @@ import { freshness } from './age.js';
 import { map } from './map.js';
 import { MMI_COLORS } from './colors.js';
 import { state, dataReady, mapReady, showLayers, LAYER_COLOR, LAKE_RANK_COLOR, SCENARIO } from './main.js';
-import { ROUTE, D8, BOX } from './grid.js';
+import { ROUTE, D8, BOX, cellLL, llCell } from './grid.js';
 import { makeRouteLoader } from './route-tiles.js';
 import * as js from './scenario.js';
 import { fetchPNG } from './png.js';
@@ -194,6 +194,15 @@ function lakesThrough(cell) {
   const near = []; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) near.push(cell + dj * ROUTE.nx + di);
   return LAKES.filter((l) => near.some((c) => lakeCells[l.id]?.has(c))).sort((a, b) => RANK_ORDER[a.rank] - RANK_ORDER[b.rank]);
 }
+const cellAt = (c) => cellLL(ROUTE, c % ROUTE.nx, Math.floor(c / ROUTE.nx));
+// the river cell nearest to a place, at most 2 cells (1 km) away
+function riverCellNear(ll, isRiver) {
+  const [ci, cj] = llCell(ROUTE, ...ll); let best = null, bd = 9;
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const c = (cj + dj) * ROUTE.nx + ci + di, d = di * di + dj * dj; if (d < bd && isRiver(c)) { bd = d; best = c; } }
+  return best;
+}
+// the exact cell of a river under the point where its drawn line was tapped
+const riverStart = ({ poly, ll }) => { const off = (c) => { const q = cellAt(c); return Math.hypot(q[0] - ll[0], q[1] - ll[1]); }; return cellAt(state.rivers.polys[poly].cells.reduce((a, c) => (off(c) < off(a) ? c : a))); };
 async function traceRiver(el, ll, live) {
   el.innerHTML = `<div class="callout"><p class="note">${t('loading')}</p></div>`;
   let grid; try { grid = await routeFor(ll); } catch { if (live()) showFail(el, () => traceRiver(el, ll, live)); return; }
@@ -205,8 +214,7 @@ async function traceRiver(el, ll, live) {
   pathCells.forEach((c, k) => onPath.set(c, path[k].km));
   const gauges = [];
   for (const r of state.latest.rivers) {
-    const ci = Math.floor((r.ll[0] - 79.9) / ROUTE.step), cj = Math.floor((30.5 - r.ll[1]) / ROUTE.step); let best = null, bd = 9;
-    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const c = (cj + dj) * ROUTE.nx + ci + di, d = di * di + dj * dj; if (d < bd && (onPath.has(c) || state.rivers?.cellReach.has(c))) { bd = d; best = c; } }
+    const best = riverCellNear(r.ll, (c) => onPath.has(c) || state.rivers?.cellReach.has(c));
     if (best != null && onPath.has(best)) gauges.push({ r, km: onPath.get(best) });
   }
   gauges.sort((a, b) => a.km - b.km);
@@ -263,12 +271,12 @@ const mapView = {
       <p class="note" id="copied" style="margin-top:20px">${copyNote()}</p><p class="actions noprint" style="margin-top:8px"><a href="#/data">${t('allData')}</a><a href="#/sources">${t('allSources')}</a></p>`;
   },
   refresh() { const el = document.getElementById('now'); if (el) { el.innerHTML = nowBlock(); document.getElementById('copied').textContent = copyNote(); } },
-  onPick({ layer, item, ground }, live = () => true) {
-    const el = document.getElementById('sel'); if (!el) return;
+  followsRivers: true,
+  onPick({ layer, item }, live = () => true) {
+    const el = document.getElementById('sel'); if (!el || !layer) return; // empty land: nothing to open
     // phones: the details open at the top of the sheet, so bring the sheet back up if it was scrolled
     mapIntoView();
-    // a river, or any spot on the ground: follow the water downstream from there
-    if (layer === 'network' || ground) return traceRiver(el, ground || item.ll, () => live() && state.view === mapView);
+    if (layer === 'network') return traceRiver(el, riverStart(item), () => live() && state.view === mapView);
     RT = null; map.clearTrace(); hideHud();
     if (layer === 'lakes') {
       map.setMarker(item.ll, LAKE_RANK_COLOR[item.rank]);
@@ -278,7 +286,10 @@ const mapView = {
     }
     map.setMarker(item.ll, LAYER_COLOR[layer]);
     el.innerHTML = `<div class="callout" style="--sel:${LAYER_COLOR[layer]}">${CARD[layer](item)}${layer === 'rivers' ? `<p><button class="btn ghost" type="button" id="tracego">${t('river.traceBtn')}</button></p>` : ''}</div>`;
-    el.querySelector('#tracego')?.addEventListener('click', () => traceRiver(el, item.ll, () => live() && state.view === mapView));
+    el.querySelector('#tracego')?.addEventListener('click', () => {
+      const c = riverCellNear(item.ll, (x) => state.rivers?.cellReach.has(x)); // the gauge's river, not the bank beside it
+      traceRiver(el, c == null ? item.ll : cellAt(c), () => live() && state.view === mapView);
+    });
   },
   onFrame(now) {
     if (!RT || RT.t >= 1) return false;

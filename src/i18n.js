@@ -20,7 +20,7 @@ export const T = {
     kinds: { d: 'District', m: 'Local level', s: 'River gauge', l: 'Glacial lake' },
     layers: { network: 'Rivers', lakes: 'Dangerous glacial lakes', rivers: 'River gauges', rain: 'Rainfall', quakes: 'Earthquakes', incidents: 'Incident reports' },
     river: {
-      tap: 'Tap a river, or anywhere on the land, to follow the water downstream.', traceBtn: 'Trace downstream from this gauge', unnamed: 'River', becomes: 'Named along the way',
+      traceBtn: 'Trace downstream from this gauge', unnamed: 'River', becomes: 'Named along the way',
       length: 'Followed for', drop: 'Height', to: 'to', gauges: 'River gauges downstream', noGauges: 'No river gauge on this stretch.',
       lakesUp: 'Dangerous glacial lakes upstream', lakesNote: 'An outburst from any of these lakes would flow past this point.', noLakes: 'No dangerous glacial lake drains through this point.',
       near: 'Passes near', ends: 'River directions: HydroSHEDS (Lehner et al. 2008), conditioned with mapped river lines so they hold across the flat Terai. The trace ends where the river leaves Nepal.',
@@ -110,7 +110,7 @@ export const T = {
     kinds: { d: 'जिल्ला', m: 'स्थानीय तह', s: 'नदी मापन केन्द्र', l: 'हिमताल' },
     layers: { network: 'नदी', lakes: 'खतरनाक हिमताल', rivers: 'नदी मापन केन्द्र', rain: 'वर्षा', quakes: 'भूकम्प', incidents: 'विपद् घटना' },
     river: {
-      tap: 'पानी तल्लो भागतर्फ कहाँ जान्छ हेर्न नदी वा जमिनको कुनै पनि ठाउँमा थिच्नुहोस्।', traceBtn: 'यो केन्द्रबाट तल्लो भागतर्फ पछ्याउनुहोस्', unnamed: 'नदी', becomes: 'बाटोमा पर्ने नाम',
+      traceBtn: 'यो केन्द्रबाट तल्लो भागतर्फ पछ्याउनुहोस्', unnamed: 'नदी', becomes: 'बाटोमा पर्ने नाम',
       length: 'पछ्याइएको दूरी', drop: 'उचाइ', to: 'सम्म', gauges: 'तल्लो भागका नदी मापन केन्द्र', noGauges: 'यो खण्डमा नदी मापन केन्द्र छैन।',
       lakesUp: 'माथिल्लो भागका खतरनाक हिमताल', lakesNote: 'यीमध्ये कुनै हिमताल फुटेमा बाढी यही बिन्दु भएर बग्छ।', noLakes: 'यो बिन्दु भएर कुनै खतरनाक हिमतालको पानी बग्दैन।',
       near: 'नजिकैबाट जान्छ', ends: 'नदीको दिशा: HydroSHEDS (Lehner र अन्य, २००८), नक्सांकित नदी रेखासँग मिलाइएको, त्यसैले समथर तराईमा पनि भरपर्दो। नदी नेपालबाट बाहिरिने ठाउँमा बाटो रोकिन्छ।',

@@ -23,6 +23,8 @@
   front in view, and ends on the whole flooded path.
 - **Smooth page changes:** the panel, the menu and the map glide to their new
   places, and layers fade in and out.
+- **Following a river:** it can be tapped anywhere along its line, and only there;
+  empty land no longer starts a trace. A mouse shows a hand over rivers.
 - English and Nepali use the same text sizes, line heights and layout.
 - **New scenario animations:** a section under the map shows the river bed, the
   places reached and the time (drag it to move through the flood). An earthquake

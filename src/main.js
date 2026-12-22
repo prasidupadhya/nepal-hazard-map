@@ -195,7 +195,7 @@ document.addEventListener('visibilitychange', () => goLive().catch(() => {}));
 applyText();
 const dataP = Promise.all([fetch('data/latest.json').then((r) => r.json()), fetch('data/places.json').then((r) => r.json())])
   .then(([l, p]) => { state.latest = l; state.places = p; });
-const mapP = mapModule.then((m) => { m.setOnView(onView); return m.init(document.getElementById('gl'), { onPick: (x) => state.view?.onPick?.(x), onFrame: (now) => state.view?.onFrame?.(now) }); });
+const mapP = mapModule.then((m) => { m.setOnView(onView); return m.init(document.getElementById('gl'), { onPick: (x) => state.view?.onPick?.(x), onFrame: (now) => state.view?.onFrame?.(now), followsRivers: () => !!state.view?.followsRivers }); });
 export const dataReady = dataP;
 // map-only follow-ups wait on this; with no 3D map they simply never run (nothing else waits on it)
 export const mapReady = mapP.catch(() => new Promise(() => {}));

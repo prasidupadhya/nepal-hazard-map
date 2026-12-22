@@ -50,11 +50,16 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
   if (lang === 'en') {
     const on = await d.$$eval('#chips [aria-pressed="true"]', (b) => b.map((x) => x.dataset.l));
     ok(on.length === 1 && on[0] === 'network', `only the river layer is on by default (${on})`);
-    await d.waitForTimeout(1500); let traced = false;
-    for (const [x, y] of [[520, 470], [600, 430], [450, 520], [700, 420], [380, 560], [640, 500]]) { await d.mouse.click(x, y); await d.waitForTimeout(800); if (await d.$('#sel .callout h3')) { traced = true; break; } }
-    await d.waitForTimeout(1500);
+    // the pointer is a hand over a river and nowhere else: sample the map, then click one spot of each kind
+    await d.waitForTimeout(2500); const spots = { pointer: [], '': [] };
+    for (let y = 300; y < 560; y += 13) for (let x = 520; x < 1180; x += 41) { await d.mouse.move(x, y); const c = await d.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#gl canvas').style.cursor))))); spots[c]?.push([x, y]); }
+    ok(spots.pointer.length > 15 && spots[''].length > spots.pointer.length, `the map has river spots and empty land (${spots.pointer.length}, ${spots[''].length})`);
+    const some = (a, n) => a.filter((_, k) => k % Math.ceil(a.length / n) === 0); let opened = 0;
+    for (const [x, y] of some(spots[''], 12)) { await d.mouse.click(x, y); await d.waitForTimeout(80); if (await d.$('#sel .callout')) opened++; }
+    ok(!opened, `a click on empty land opens nothing (${opened} opened)`);
+    await d.mouse.click(...spots.pointer[spots.pointer.length >> 1]); const traced = await d.waitForSelector('#sel .callout h3', { timeout: 8000 }).then(() => true, () => false);
     const txt = traced ? await d.$eval('#sel', (e) => e.innerText) : '';
-    ok(traced && /Followed for/.test(txt) && /Dangerous glacial lakes upstream/.test(txt), 'tapping the map opens a downstream trace');
+    ok(traced && /Followed for/.test(txt) && /Dangerous glacial lakes upstream/.test(txt), 'a click on a river opens its downstream trace');
   }
   await d.close();
 }
@@ -120,7 +125,7 @@ if (part('phone')) { const ctx = await browser.newContext({ viewport: { width: 3
   await p.tap('#nav a[data-v="map"]'); await p.waitForTimeout(2500);
   ok(await p.evaluate(() => scrollY === 0), 'switching tab from a scrolled page brings the map back into view');
   const box = await p.locator('#gl').boundingBox(); let txt = '';
-  for (const [fx, fy] of [[0.55, 0.45], [0.4, 0.6], [0.6, 0.35]]) { await p.touchscreen.tap(box.x + box.width * fx, box.y + box.height * fy); await p.waitForTimeout(1500); txt = await p.$eval('#sel', (e) => e.innerText).catch(() => ''); if (/Followed for/.test(txt)) break; }
+  for (let k = 0; k < 24 && !/Followed for/.test(txt); k++) { await p.touchscreen.tap(box.x + box.width * (0.3 + 0.05 * (k % 8)), box.y + box.height * (0.3 + 0.06 * Math.floor(k / 8))); await p.waitForTimeout(500); txt = await p.$eval('#sel', (e) => e.innerText).catch(() => ''); }
   const km = +((txt.replace(/\n+/g, ' ').match(/Followed for ([\d,]+) km/) || [])[1] || '0').replace(/,/g, '');
   ok(km > 5 && km < 900, `phone + canvas noise: a finger tap traces the river to the border (${km} km)`);
   ok(await p.$eval('#sel', (e) => e.getBoundingClientRect().top < innerHeight - 120), 'the trace details open in view, right under the map');
