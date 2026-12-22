@@ -52,9 +52,12 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
     ok(on.length === 1 && on[0] === 'network', `only the river layer is on by default (${on})`);
     // the pointer is a hand over a river and nowhere else: sample the map, then click one spot of each kind
     await d.waitForTimeout(2500); const width = () => d.$eval('#scalebar', (e) => e.style.width), full = await width(), before = await d.isVisible('#home');
-    await d.click('#zin'); await d.waitForTimeout(1200); const near = await width(), shown = await d.isVisible('#home');
-    if (shown) await d.click('#home'); await d.waitForTimeout(2000);
-    ok(!before && shown && near !== full && (await width()) === full && !(await d.isVisible('#home')), `"All of Nepal" shows once zoomed and returns to the same size (${full}, ${near}, ${await width()})`);
+    // wait for each step, not a fixed time: without a graphics chip the map can take seconds
+    const soon = (f, arg) => d.waitForFunction(f, arg, { timeout: 15000 }).then(() => true, () => false);
+    await d.click('#zin'); const shown = await soon((w) => document.querySelector('#home').classList.contains('on') && document.querySelector('#scalebar').style.width !== w, full), near = await width();
+    if (shown) await d.click('#home');
+    const back = await soon((w) => !document.querySelector('#home').classList.contains('on') && document.querySelector('#scalebar').style.width === w, full);
+    ok(!before && shown && back, `"All of Nepal" shows once zoomed and returns to the same size (${full}, ${near}, ${await width()})`);
     const spots = { pointer: [], '': [] };
     for (let y = 300; y < 560; y += 13) for (let x = 520; x < 1180; x += 41) { await d.mouse.move(x, y); const c = await d.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#gl canvas').style.cursor))))); spots[c]?.push([x, y]); }
     ok(spots.pointer.length > 15 && spots[''].length > spots.pointer.length, `the map has river spots and empty land (${spots.pointer.length}, ${spots[''].length})`);
