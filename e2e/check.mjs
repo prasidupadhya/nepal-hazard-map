@@ -51,7 +51,11 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
     const on = await d.$$eval('#chips [aria-pressed="true"]', (b) => b.map((x) => x.dataset.l));
     ok(on.length === 1 && on[0] === 'network', `only the river layer is on by default (${on})`);
     // the pointer is a hand over a river and nowhere else: sample the map, then click one spot of each kind
-    await d.waitForTimeout(2500); const spots = { pointer: [], '': [] };
+    await d.waitForTimeout(2500); const width = () => d.$eval('#scalebar', (e) => e.style.width), full = await width(), before = await d.isVisible('#home');
+    await d.click('#zin'); await d.waitForTimeout(1200); const near = await width(), shown = await d.isVisible('#home');
+    if (shown) await d.click('#home'); await d.waitForTimeout(2000);
+    ok(!before && shown && near !== full && (await width()) === full && !(await d.isVisible('#home')), `"All of Nepal" shows once zoomed and returns to the same size (${full}, ${near}, ${await width()})`);
+    const spots = { pointer: [], '': [] };
     for (let y = 300; y < 560; y += 13) for (let x = 520; x < 1180; x += 41) { await d.mouse.move(x, y); const c = await d.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#gl canvas').style.cursor))))); spots[c]?.push([x, y]); }
     ok(spots.pointer.length > 15 && spots[''].length > spots.pointer.length, `the map has river spots and empty land (${spots.pointer.length}, ${spots[''].length})`);
     const some = (a, n) => a.filter((_, k) => k % Math.ceil(a.length / n) === 0); let opened = 0;

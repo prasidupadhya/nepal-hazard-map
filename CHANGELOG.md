@@ -25,6 +25,8 @@
   places, and layers fade in and out.
 - **Following a river:** it can be tapped anywhere along its line, and only there;
   empty land no longer starts a trace. A mouse shows a hand over rivers.
+- **"All of Nepal" button:** appears once the map is zoomed or moved, on every page,
+  and returns to the full view.
 - English and Nepali use the same text sizes, line heights and layout.
 - **New scenario animations:** a section under the map shows the river bed, the
   places reached and the time (drag it to move through the flood). An earthquake

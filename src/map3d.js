@@ -439,7 +439,8 @@ function loop(now) {
     if (terrain && !firstFrame) { firstFrame = true; performance.mark('map-ready'); }
     // scale bar / north arrow: only when they change, and without reading layout (cssH is cached in resize)
     const kmPerPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / cssH, az = controls.getAzimuthalAngle();
-    if (onView && (Math.abs(kmPerPx / lastView[0] - 1) > 0.01 || Math.abs(az - lastView[1]) > 0.005)) { lastView = [kmPerPx, az]; onView({ kmPerPx, azimuth: az }); }
+    const gone = isAway(dist);
+    if (onView && (gone !== away || Math.abs(kmPerPx / lastView[0] - 1) > 0.01 || Math.abs(az - lastView[1]) > 0.005)) { lastView = [kmPerPx, az]; away = gone; onView({ kmPerPx, azimuth: az, away }); }
   }
 }
 export const flying = () => !!anim;
@@ -487,8 +488,14 @@ export function overview(ms = 1400) {
   const across = (host.clientWidth - inset) / (cssH || 1); // fit to the visible part, not under the panel
   const narrow = across < 0.75, W = (BOX.e - BOX.w) * KX * (narrow ? 1.07 : 1.13), d = Math.min(3200, Math.max(380, W / 2 / (Math.tan((camera.fov * Math.PI) / 360) * across)));
   controls.maxDistance = Math.max(1400, d * 1.1); // a narrow window needs to stand further back
-  flyTo(C.lon + (narrow ? 0.12 : 0), C.lat - 0.2, d, ms); // the south-east is nearer, so it reaches further out
+  const at = [C.lon + (narrow ? 0.12 : 0), C.lat - 0.2]; // the south-east is nearer, so it reaches further out
+  flyTo(...at, d, ms); anim.home = true; home = [...toXZ(...at), d];
 }
+// back to the whole country; a camera that follows a flood lets go
+export function goHome() { chaseHeld = true; overview(1100); }
+// has someone zoomed or moved away from the whole country?
+let home = null, away = false;
+const isAway = (dist) => !!home && !anim?.home && (Math.abs(dist / home[2] - 1) > 0.07 || Math.hypot(controls.target.x - home[0], controls.target.z - home[1]) > home[2] * 0.05);
 
 // ---- point layers ----
 const ptUni = { rise: common.rise, pr: { value: 1 } };

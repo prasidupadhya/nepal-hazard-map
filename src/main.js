@@ -29,6 +29,7 @@ function applyText() {
   $('#lang').setAttribute('aria-label', lang === 'en' ? 'नेपालीमा हेर्नुहोस्' : 'View in English');
   $('#q').placeholder = t('search'); $('#q').setAttribute('aria-label', t('search'));
   $('#nav').innerHTML = Object.keys(T.en.nav).map((k) => `<a href="#/${k === 'map' ? '' : k}" data-v="${k}">${ICON[k]}<span>${t('nav.' + k)}</span></a>`).join('');
+  $('#home span').textContent = t('home');
   for (const [id, k] of [['#northbtn', 'north'], ['#zin', 'zoomIn'], ['#zout', 'zoomOut']]) { $(id).setAttribute('aria-label', t(k)); $(id).title = t(k); }
   markNav(); drawLabels();
 }
@@ -44,7 +45,8 @@ export function showLayers(only) { map.setNetworkMin(only && state.view?.quiet ?
 
 // ---------- scale bar + north arrow ----------
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-function onView({ kmPerPx, azimuth }) {
+function onView({ kmPerPx, azimuth, away }) {
+  $('#home').classList.toggle('on', away);
   const km = NICE.filter((n) => n / kmPerPx <= 110).pop() || 1, label = `${num(km)} ${t('km')}`;
   $('#scalebar').style.width = (km / kmPerPx).toFixed(1) + 'px';
   if ($('#scalelabel').textContent !== label) $('#scalelabel').textContent = label;
@@ -58,6 +60,7 @@ function onView({ kmPerPx, azimuth }) {
     });
   }
 }
+$('#home').onclick = () => { map.goHome(); $('#northbtn').focus({ preventScroll: true }); }; // the button goes away, so the keyboard needs a next stop
 $('#northbtn').onclick = () => map.resetNorth(); $('#zin').onclick = () => map.zoomBy(0.6); $('#zout').onclick = () => map.zoomBy(1.65);
 
 
