@@ -2,13 +2,13 @@ import { t, tf, num, when, day, age, name, lang, digits, monthYear } from './i18
 import { freshness } from './age.js';
 import { map } from './map.js';
 import { MMI_COLORS } from './colors.js';
-import { state, dataReady, mapReady, showChips, LAYER_COLOR, LAKE_RANK_COLOR, SCENARIO } from './main.js';
+import { state, dataReady, mapReady, showLayers, LAYER_COLOR, LAKE_RANK_COLOR, SCENARIO } from './main.js';
 import { ROUTE, D8, BOX } from './grid.js';
 import { makeRouteLoader } from './route-tiles.js';
 import * as js from './scenario.js';
 import { fetchPNG } from './png.js';
-import { refLevel, rise, bar } from './gauge.js';
-import { skyline, PEAKS } from './skyline.js';
+import { rise, bar } from './gauge.js';
+import { ICON } from './icons.js';
 import { sectionStrip, along, mmi } from './section.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -48,18 +48,6 @@ function showFail(el, again) {
 }
 // NEMRC's feed can stop for months: say when it did, and that later rows are from the USGS
 const quakeNote = () => { const q = state.latest.quakes, n = q.find((x) => !x.src); return n && q[0].src ? tf('quakeUsgsNote', day(n.at)) : t('quakeAgeNote'); };
-// The "edition" block: how old every dataset is, like the edition note on a survey sheet.
-function feedCards() {
-  const S = state.latest.sources, now = Date.now();
-  return `<h2>${t('edition')}</h2><dl class="edition feeds">${['rivers', 'rain', 'quakes', 'incidents'].map((k) => {
-    const s = S[k] || {}, f = s.expect_h ? freshness(s.newest, s.expect_h, now) : 'none';
-    const state2 = s.ok === false ? `<span class="state err">${t('failed')}</span>` : s.expect_h ? `<span class="state ${f}">${t(f)}</span>` : '';
-    return `<div><dt>${t('feeds.' + k)}</dt><dd class="age">${age(s.newest, now)}</dd>
-      <dd class="meta">${state2}<span>${when(s.newest)}</span><span>${esc(t('origin.' + s.origin))}</span>${s.live_at ? `<span>${t('live')}</span>` : ''}</dd>
-      ${k === 'quakes' ? `<dd class="meta">${quakeNote()}</dd>` : ''}</div>`;
-  }).join('')}</dl><p class="note">${tf('edNote', when(S.rivers?.fetched_at))}</p>`;
-}
-const arrow = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const fill = (r) => r.style.setProperty('--fill', ((r.value - r.min) / (r.max - r.min || 1)) * 100 + '%');
 const fmtH = (h) => {
   const m = Math.round(h * 60), H = Math.floor(m / 60), M = m % 60;
@@ -78,7 +66,7 @@ function showStrip(spec, onScrub, keys) {
   const cv = h.querySelector('canvas'); for (const a of ['role', 'tabindex', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-hidden']) cv.removeAttribute(a);
   if (keys) { cv.setAttribute('role', 'slider'); cv.tabIndex = 0; cv.setAttribute('aria-label', keys.label); cv.setAttribute('aria-valuemin', 0); cv.setAttribute('aria-valuemax', keys.max); } else cv.setAttribute('aria-hidden', 'true');
   cv.onkeydown = keys ? (e) => { const d = { ArrowRight: 0.02, ArrowUp: 0.02, ArrowLeft: -0.02, ArrowDown: -0.02, PageUp: 0.1, PageDown: -0.1, Home: -1, End: 1 }[e.key]; if (d) { e.preventDefault(); keys.step(d); } } : null;
-  strip.set({ ...spec, scrub: !!onScrub }); map.setBottomInset(h.offsetHeight + (phone() ? 30 : 16));
+  strip.set({ ...spec, scrub: !!onScrub }); map.setBottomInset(h.offsetHeight + (phone() ? 30 : 44));
 }
 function stripText(head, tail) { const h = hudEl(), a = h.querySelector('.hud-t'), b = h.querySelector('.hud-loc'); if (a.textContent !== head) a.textContent = head; if (b.textContent !== tail) b.textContent = tail; }
 function hideHud() { const h = hudEl(); if (!h || h.hidden) return; h.hidden = true; h.querySelector('.hud-play').hidden = true; document.body.classList.remove('has-cut'); map.setBottomInset(0); }
@@ -90,10 +78,6 @@ function riverSection(path, places) {
   return { pts: rows, walls, maxKm: path.at(-1).km, min: -60, max: Math.max(...walls.map((p) => p.z)) * 1.04, places, from: m(path[0].z), to: m(path.at(-1).z) };
 }
 const stripPlaces = (rows) => rows.filter(({ p }) => p.t !== 's').map(({ p, q }) => ({ km: q.km, name: name(p), pri: p.t === 'end' ? 5 : p.k <= 2 ? 3 : 0 }));
-
-// Pages without the map open on Nepal's skyline. Changing the list on the same page keeps it standing.
-const sky = (h, lead, small) => `<header class="sky${small ? ' small' : ''}"><div class="sky-text"><h1>${h}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}</div><div class="ridges noprint" id="ridges"></div></header>`;
-const peakLabel = ([n, , , m]) => [name(n), `${num(m)} ${t('m')}`];
 
 // ---------- print report ----------
 // What the printer gets is a report sheet, not the screen: masthead, a plain "not a warning" box,
@@ -255,17 +239,30 @@ function headline() {
   const h = high.length ? tf('now.some', num(high.length)) : freshness(s.newest, s.expect_h || 6, Date.now()) === 'fresh' ? t('now.ok') : tf('now.old', age(s.newest));
   return `<h1>${h}</h1>${high.length ? `<ul class="list alerts">${high.map(riverRow).join('')}</ul>` : `<p class="lead">${tf('glance.allBelow', num(L.rivers.length - unrated))}${unrated ? ' ' + tf('glance.unrated', num(unrated)) : ''}</p>`}`;
 }
-const nowBlock = () => `${headline()}<p class="tapnote noprint">${t('river.tap')}</p>${feedCards()}`;
+// Every layer is a switch, and says how things stand right now: the reading, and how old it is.
+function layerRows() {
+  const L = state.latest, now = Date.now(), high = L.rivers.filter(isHigh).length, wet = L.rain.reduce((a, r) => (r.h24 > (a?.h24 || 0) ? r : a), null), q = L.quakes[0];
+  const recent = L.incidents.filter((i) => now - Date.parse(i.at) < 30 * 864e5).length;
+  const say = { network: t('say.network'), rivers: high ? tf('say.high', num(high)) : tf('say.gauges', num(L.rivers.filter(isRated).length)), rain: wet ? tf('say.rain', num(wet.h24, 1), esc(wet.name)) : t('say.dry'),
+    quakes: q ? tf('say.quake', num(q.mag, 1), esc(q.place)) : '', lakes: t('say.lakes'), incidents: tf('say.reports', num(recent)) };
+  return Object.keys(say).map((k) => {
+    const s = L.sources[k], f = s?.expect_h ? freshness(s.newest, s.expect_h, now) : '';
+    return `<button type="button" data-l="${k}" aria-pressed="${state.layers[k]}"><span class="sw${k === 'network' ? ' line' : ''}" style="--c:${LAYER_COLOR[k]}"></span><span class="n">${t('layers.' + k)}</span><span class="a ${s?.ok === false ? 'err' : f}">${s ? age(s.newest, now) : ''}</span><span class="switch"></span><span class="s">${say[k]}</span></button>`;
+  }).join('');
+}
+const nowBlock = () => `${headline()}<h2>${t('key')}</h2><div id="chips" class="layers" role="group" aria-label="${t('key')}">${layerRows()}</div>`;
+const copyNote = () => { const S = state.latest.sources; return tf('edNote', when(S.rivers?.fetched_at)) + (S.rivers?.live_at || S.rain?.live_at ? ' ' + t('live') : ''); };
 const mapView = {
   async enter(el, live) {
     el.innerHTML = `<h1>${t('title')}</h1><p class="lead">${t('loading')}</p>`;
     await dataReady; if (!live()) return;
-    showChips(true); map.clearPath(); map.clearShaking();
+    showLayers(); map.clearPath(); map.clearShaking();
     // the tapped item comes first: on a phone the panel starts right under the map, so it is seen at once
     el.innerHTML = `<div id="sel"></div><div id="now">${nowBlock()}</div>
-      <nav class="actions noprint"><a href="#/glof">${t('tryGlof')}${arrow}</a><a href="#/quake">${t('tryQuake')}${arrow}</a><a href="#/data">${t('allData')}${arrow}</a><a href="#/sources">${t('allSources')}${arrow}</a></nav>`;
+      <h2>${t('whatif')}</h2><nav class="whatif noprint" aria-label="${t('whatif')}"><a href="#/glof">${ICON.glof}${t('tryGlof')}</a><a href="#/quake">${ICON.quake}${t('tryQuake')}</a></nav>
+      <p class="note" id="copied" style="margin-top:20px">${copyNote()}</p><p class="actions noprint" style="margin-top:8px"><a href="#/data">${t('allData')}</a><a href="#/sources">${t('allSources')}</a></p>`;
   },
-  refresh() { const el = document.getElementById('now'); if (el) el.innerHTML = nowBlock(); },
+  refresh() { const el = document.getElementById('now'); if (el) { el.innerHTML = nowBlock(); document.getElementById('copied').textContent = copyNote(); } },
   onPick({ layer, item, ground }, live = () => true) {
     const el = document.getElementById('sel'); if (!el) return;
     // phones: the details open at the top of the sheet, so bring the sheet back up if it was scrolled
@@ -280,7 +277,7 @@ const mapView = {
       return;
     }
     map.setMarker(item.ll, LAYER_COLOR[layer]);
-    el.innerHTML = `<div class="callout" style="--sel:${LAYER_COLOR[layer]}">${layer === 'rivers' ? riverCard(item) : layer === 'rain' ? rainCard(item) : layer === 'quakes' ? quakeCard(item) : incidentCard(item)}${layer === 'rivers' ? `<p><button class="btn ghost" type="button" id="tracego">${t('river.traceBtn')}</button></p>` : ''}</div>`;
+    el.innerHTML = `<div class="callout" style="--sel:${LAYER_COLOR[layer]}">${CARD[layer](item)}${layer === 'rivers' ? `<p><button class="btn ghost" type="button" id="tracego">${t('river.traceBtn')}</button></p>` : ''}</div>`;
     el.querySelector('#tracego')?.addEventListener('click', () => traceRiver(el, item.ll, () => live() && state.view === mapView));
   },
   onFrame(now) {
@@ -303,6 +300,8 @@ const rainCard = (r) => `<h3>${esc(r.name)}</h3>${fields([[t('rain1'), `<b>${num
 const quakeCard = (q) => `<h3>${esc(q.place)}</h3>${fields([[t('mag'), `<b>${num(q.mag, 1)}</b>`], [t('newest'), `${when(q.at)}, ${age(q.at)}`], [t('source'), t('origin.' + (q.src || 'NEMRC via BIPAD'))]])}`;
 const incidentCard = (i) => `<h3>${esc(lang === 'ne' && i.titleNe ? i.titleNe : i.title)}</h3>${fields([[t('status2'), t('hazard.' + i.hazard) + (i.verified ? `, ${t('verified')}` : '')], [t('newest'), `${when(i.at)}, ${age(i.at)}`], [t('source'), 'BIPAD']])}`;
 
+const CARD = { rivers: riverCard, rain: rainCard, quakes: quakeCard, incidents: incidentCard };
+
 // ---------- DATA ----------
 let archiveMonths = null;
 // River basins as DHM names them (the source spells some differently: "Babai Basin", "mahakali", none).
@@ -314,64 +313,67 @@ function gauge(r) {
   const b = bar(r);
   return `<span class="gauge ${lvlClass(r)}" aria-hidden="true"><i style="width:${b.level ?? 0}%"></i>${b.warn != null ? `<b class="w" style="left:${b.warn}%"></b>` : ''}${b.danger != null ? `<b class="d" style="left:${b.danger}%"></b>` : ''}</span>`;
 }
-const gaugeRow = (r) => `<li class="g"><span>${esc(r.name)}</span><span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span>${gauge(r)}<span class="sub">${isHigh(r) ? `<span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span>` : ''}${r.warn != null ? `<span>${t('glance.ofWarn')} ${num(r.warn, 1)} ${t('m')}</span>` : ''}${r.danger != null ? `<span>${t('glance.ofDanger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}${isRated(r) ? '' : `<span>${t('glance.noLevels')}</span>`}${Date.parse(state.latest.sources.rivers.newest) - Date.parse(r.at) > 6 * 36e5 ? `<span class="lvl-warn">${age(r.at)}</span>` : ''}</span></li>`;
+// a name in a list flies the map to its place
+const go = (x, text) => (x.ll ? `<button type="button" class="go" data-ll="${x.ll}">${esc(text)}</button>` : `<span>${esc(text)}</span>`);
+const gaugeRow = (r) => `<li class="g">${go(r, r.name)}<span class="val ${lvlClass(r)}">${num(r.level, 2)} ${t('m')}</span>${gauge(r)}<span class="sub">${isHigh(r) ? `<span class="${lvlClass(r)}">${esc(t('status.' + r.status))}</span>` : ''}${r.warn != null ? `<span>${t('glance.ofWarn')} ${num(r.warn, 1)} ${t('m')}</span>` : ''}${r.danger != null ? `<span>${t('glance.ofDanger')} ${num(r.danger, 1)} ${t('m')}</span>` : ''}${isRated(r) ? '' : `<span>${t('glance.noLevels')}</span>`}${Date.parse(state.latest.sources.rivers.newest) - Date.parse(r.at) > 6 * 36e5 ? `<span class="lvl-warn">${age(r.at)}</span>` : ''}</span></li>`;
 // fixed scale so a drizzle never looks like a downpour: 100 mm in 24 h fills the bar (or the day's maximum, if higher)
-const rainRow = (max) => (r) => `<li class="g"><span>${esc(r.name)}</span><span class="val">${num(r.h24, 1)} ${t('mm')}</span><span class="gauge rain" aria-hidden="true"><i style="width:${((r.h24 / Math.max(100, max)) * 100).toFixed(1)}%"></i></span>${r.h1 > 0 ? `<span class="sub"><span>${t('rain1')} ${num(r.h1, 1)} ${t('mm')}</span></span>` : ''}</li>`;
-const quakeRow = (q) => `<li><span>${esc(q.place)}</span><span class="tag">M ${num(q.mag, 1)}</span><span class="sub"><span>${when(q.at)}</span>${q.src ? `<span>${esc(q.src)}</span>` : ''}</span></li>`;
+const rainRow = (max) => (r) => `<li class="g">${go(r, r.name)}<span class="val">${num(r.h24, 1)} ${t('mm')}</span><span class="gauge rain" aria-hidden="true"><i style="width:${((r.h24 / Math.max(100, max)) * 100).toFixed(1)}%"></i></span>${r.h1 > 0 ? `<span class="sub"><span>${t('rain1')} ${num(r.h1, 1)} ${t('mm')}</span></span>` : ''}</li>`;
+const quakeRow = (q) => `<li>${go(q, q.place)}<span class="tag">M ${num(q.mag, 1)}</span><span class="sub"><span>${when(q.at)}</span>${q.src ? `<span>${esc(q.src)}</span>` : ''}</span></li>`;
 // BIPAD sometimes files the same place and date twice: show one row with the number of reports
-const incidentRow = (i) => `<li data-n="${i.n || 1}"><span>${esc(lang === 'ne' && i.titleNe ? i.titleNe : i.title)}</span><span class="tag">${t('hazard.' + i.hazard)}</span><span class="sub"><span>${/T00:00:00/.test(i.at) ? day(i.at) : when(i.at)}</span>${i.n > 1 ? `<span>${tf('glance.reports', num(i.n))}</span>` : ''}</span></li>`;
+const incidentRow = (i) => `<li data-n="${i.n || 1}">${go(i, lang === 'ne' && i.titleNe ? i.titleNe : i.title)}<span class="tag">${t('hazard.' + i.hazard)}</span><span class="sub"><span>${/T00:00:00/.test(i.at) ? day(i.at) : when(i.at)}</span>${i.n > 1 ? `<span>${tf('glance.reports', num(i.n))}</span>` : ''}</span></li>`;
 function mergeSame(rows) { const out = [], seen = new Map(); for (const x of rows) { const k = `${x.hazard}|${x.title}|${x.at}`; if (seen.has(k)) seen.get(k).n++; else { const y = { ...x, n: 1 }; seen.set(k, y); out.push(y); } } return out; }
 const byMonth = (rows, fmt) => { let out = '', cur = null; for (const x of rows) { const m = x.at.slice(0, 7); if (m !== cur) { out += `${cur ? '</ul>' : ''}<h2 class="month">${monthYear(x.at)}</h2><ul class="list">`; cur = m; } out += fmt(x); } return out + (cur ? '</ul>' : ''); };
 
-// Four answers, each opening its own list. A row of small columns shows how close every gauge in a basin is to its warning level.
+// Four lists as tabs, then the answer of the open one in a sentence. A row of small columns shows how close every gauge in a basin is to its warning level.
 function glance(tab) {
   const L = state.latest, now = Date.now(), alerts = L.rivers.filter(isHigh), unrated = L.rivers.filter((r) => !isHigh(r) && !isRated(r)).length;
-  const wet = L.rain.filter((r) => r.h24 > 0).sort((a, b) => b.h24 - a.h24), dry = L.rain.length - wet.length, q = L.quakes[0];
-  const recent = L.incidents.filter((i) => now - Date.parse(i.at) < 30 * 864e5).length;
-  const row = (cls, k, text) => `<button type="button" role="tab" aria-selected="${k === tab}" aria-controls="list" data-k="${k}" class="${cls}"><span class="k">${t('feeds.' + k)} <span class="count">${num(L[k].length)}</span></span><span class="say">${text}</span></button>`;
-  return row(alerts.some((r) => r.status === 'DANGER LEVEL') ? 'danger' : alerts.length ? 'warn' : 'ok', 'rivers', alerts.length ? `${tf('glance.someAbove', num(alerts.length))} ${alerts.map((r) => esc(r.name)).join(', ')}` : `${tf('glance.allBelow', num(L.rivers.length - unrated))}${unrated ? ' ' + tf('glance.unrated', num(unrated)) : ''}`)
-    + row('', 'rain', wet.length ? `${tf('glance.wettest', num(wet[0].h24, 1), esc(wet[0].name))} ${tf('glance.dry', num(dry), num(L.rain.length))}` : t('glance.noRain'))
-    + row('', 'quakes', q ? tf('glance.lastQuake', num(q.mag, 1), esc(q.place), age(q.at, now)) : '')
-    + row('', 'incidents', L.incidents[0] ? tf('glance.lastReport', age(L.incidents[0].at, now), num(recent)) : '');
+  const wet = L.rain.filter((r) => r.h24 > 0).sort((a, b) => b.h24 - a.h24), dry = L.rain.length - wet.length, q = L.quakes[0], recent = L.incidents.filter((i) => now - Date.parse(i.at) < 30 * 864e5).length;
+  const cls = alerts.some((r) => r.status === 'DANGER LEVEL') ? 'danger' : alerts.length ? 'warn' : '';
+  const say = { rivers: () => (alerts.length ? `${tf('glance.someAbove', num(alerts.length))} ${alerts.map((r) => esc(r.name)).join(', ')}` : `${tf('glance.allBelow', num(L.rivers.length - unrated))}${unrated ? ' ' + tf('glance.unrated', num(unrated)) : ''}`),
+    rain: () => (wet.length ? `${tf('glance.wettest', num(wet[0].h24, 1), esc(wet[0].name))} ${tf('glance.dry', num(dry), num(L.rain.length))}` : t('glance.noRain')),
+    quakes: () => (q ? tf('glance.lastQuake', num(q.mag, 1), esc(q.place), age(q.at, now)) : ''), incidents: () => (L.incidents[0] ? tf('glance.lastReport', age(L.incidents[0].at, now), num(recent)) : '') };
+  return `<div class="tabs" role="tablist" aria-label="${t('glance.h')}">${Object.keys(say).map((k) => `<button type="button" role="tab" id="tab-${k}" aria-selected="${k === tab}" aria-controls="list" tabindex="${k === tab ? 0 : -1}" data-k="${k}" class="${k === 'rivers' ? cls : ''}"><span class="count">${num(L[k].length)}</span><span>${t('tabs.' + k)}</span></button>`).join('')}</div>
+    <p class="say ${tab === 'rivers' ? cls : ''}">${say[tab]()}</p><p class="feedline">${feedline(tab)}</p>`;
 }
 const columns = (rows) => `<span class="cols" aria-hidden="true">${rows.map((r) => `<i class="${isRated(r) ? lvlClass(r) : 'none'}" style="--h:${isRated(r) ? Math.max(0.06, Math.min(1, rise(r))).toFixed(2) : 0.06}"></i>`).join('')}</span>`;
-// what stands on the skyline for each list
-function skyPoints(tab, rows) {
-  const L = state.latest;
-  if (tab === 'rivers') return rows.map((r) => ({ ll: r.ll, name: r.name, h: isRated(r) ? Math.max(3, Math.min(1.25, rise(r)) * 46) : 0, r: isHigh(r) ? 4 : 2.6, hollow: !isRated(r), c: r.status === 'DANGER LEVEL' ? '#b8322a' : r.status === 'WARNING LEVEL' ? '#b97800' : '#0a6787',
-    text: `${r.name}: ${num(r.level, 2)} ${t('m')}${isRated(r) ? `, ${r.warn != null ? t('warn') : t('danger')} ${num(refLevel(r), 1)} ${t('m')}` : ''}` }));
-  if (tab === 'rain') return rows.slice().sort((a, b) => a.h24 - b.h24).map((r) => ({ ll: r.ll, name: r.name, h: r.h24 > 0 ? 5 + Math.min(1, r.h24 / Math.max(100, ...L.rain.map((x) => x.h24))) * 80 : 0, r: r.h24 > 0 ? 2.8 : 1.9, c: r.h24 > 0 ? '#5b5fa6' : '#6b6556', o: r.h24 > 0 ? 1 : 0.55, text: `${r.name}: ${num(r.h24, 1)} ${t('mm')}` }));
-  const inside = rows.filter((x) => x.ll && x.ll[0] > 80.06 && x.ll[0] < 88.2);
-  if (tab === 'quakes') return inside.map((q) => ({ ll: q.ll, name: q.place, r: Math.max(2, (q.mag - 2.6) * 3), c: '#6b4e2e', o: 0.42, text: `${t('mag')} ${num(q.mag, 1)}, ${q.place}, ${day(q.at)}` }));
-  return inside.map((i) => ({ ll: i.ll, name: lang === 'ne' && i.titleNe ? i.titleNe : i.title, r: 3.4, c: '#3f4448', o: 0.55, text: `${lang === 'ne' && i.titleNe ? i.titleNe : i.title}, ${day(i.at)}` }));
+// the last twelve months at a glance: earthquakes by date and strength, flood reports by month
+function trend(tab, rows) {
+  if ((tab !== 'quakes' && tab !== 'incidents') || !rows.length) return '';
+  const W = 430, H = 92, l = 22, b = 74, end = new Date(), M = Array.from({ length: 13 }, (_, k) => Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - 11 + k, 1)), X = (at) => l + ((at - M[0]) / (M[12] - M[0])) * (W - l);
+  const seen = rows.map((r) => ({ r, at: Date.parse(r.at) })).filter((x) => x.at >= M[0]); let g = '';
+  const label = M.slice(0, 12).map((m, k) => (k % 3 ? '' : `<text x="${X(m).toFixed(1)}" y="${H - 4}">${monthYear(new Date(m + 864e5).toISOString())}</text>`)).join('');
+  if (tab === 'quakes') {
+    const Y = (m) => b - ((Math.min(7.5, m) - 3) / 4.5) * (b - 6);
+    for (const m of [4, 5, 6, 7]) g += `<line x1="${l}" x2="${W}" y1="${Y(m)}" y2="${Y(m)}"/><text x="0" y="${Y(m) + 4}">${num(m)}</text>`;
+    g += seen.map(({ r, at }) => `<circle cx="${X(at).toFixed(1)}" cy="${Y(Math.max(3, r.mag)).toFixed(1)}" r="${Math.max(1.8, (r.mag - 2.6) * 1.5).toFixed(1)}"/>`).join('');
+  } else {
+    const n = M.slice(0, 12).map((m, k) => seen.filter((x) => x.at >= m && x.at < M[k + 1]).length), top = Math.max(1, ...n), w = (W - l) / 12;
+    g = `<line x1="${l}" x2="${W}" y1="${b}" y2="${b}"/>` + n.map((c, k) => (c ? `<rect x="${(l + k * w + 3).toFixed(1)}" width="${(w - 6).toFixed(1)}" y="${(b - (c / top) * (b - 18)).toFixed(1)}" height="${((c / top) * (b - 18)).toFixed(1)}" rx="3"/><text x="${(l + (k + 0.5) * w).toFixed(1)}" y="${(b - (c / top) * (b - 18) - 4).toFixed(1)}" text-anchor="middle">${num(c)}</text>` : '')).join('');
+  }
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="${t('trendOf.' + tab)}">${g}${label}</svg>`;
 }
 
 const feedline = (tab) => { const S = state.latest.sources[tab] || {}; return `${S.ok === false ? `<span class="state err">${t('failed')}</span> ` : ''}${tf('glance.updated', age(S.newest), esc(t('origin.' + S.origin)))}${tab === 'quakes' ? ` ${quakeNote()}` : ''}`; };
 const getJSON = async (url) => { const res = await fetch(url); if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); };
 const dataView = {
-  full: true,
+  layers: ['network'],
   async enter(el, live) {
-    const stay = el.querySelector(`.sky-data[data-l="${lang}"]`); // only the list changes: the skyline stays where it is
-    if (!stay) el.innerHTML = sky(t('nav.data'), t('loading'));
+    if (!el.querySelector('#glance')) el.innerHTML = `<h1>${t('nav.data')}</h1><p class="lead">${t('loading')}</p>`;
     await dataReady; if (!live()) return;
     const tab = ['rivers', 'rain', 'quakes', 'incidents'].find((k) => k === location.hash.split('/')[2]) || 'rivers', L = state.latest;
-    const on = Object.keys(state.layers).filter((k) => state.layers[k]);
-    const body = `${report({ kicker: t('rp.kData'), title: t('nav.data'), scenario: false, caption: t('rp.mapData'), sub: `${t('rp.dataAsOf')}: ${when(L.sources.rivers?.fetched_at)}`,
-      legend: on.map((k) => `${swatch(k === 'network' ? 'line' : 'dot', LAYER_COLOR[k])}${t('layers.' + k)}`).join('') })}
-      <div class="sheet split"><div id="glance" class="tabs" role="tablist" aria-label="${t('glance.h')}">${glance(tab)}</div>
-      <div id="list" role="tabpanel"><p class="feedline">${feedline(tab)}</p>
+    const back = document.activeElement?.closest?.('#glance'); // the tab just pressed keeps the keyboard
+    this.layers = ['network', tab]; showLayers(this.layers); map.clearPath(); map.clearShaking(); map.hideMarker();
+    el.innerHTML = `${report({ kicker: t('rp.kData'), title: t('nav.data'), scenario: false, caption: t('rp.mapData'), sub: `${t('rp.dataAsOf')}: ${when(L.sources.rivers?.fetched_at)}`,
+      legend: this.layers.map((k) => `${swatch(k === 'network' ? 'line' : 'dot', k === 'network' ? '#0a6787' : LAYER_COLOR[k])}${t('layers.' + k)}`).join('') })}
+      <h1>${t('nav.data')}</h1><div id="glance">${glance(tab)}</div><div id="sel"></div>
+      <div id="list" role="tabpanel" aria-labelledby="tab-${tab}"><div id="trend">${trend(tab, L[tab])}</div>
       <input class="filter" type="search" placeholder="${t('filter')}" aria-label="${t('filter')}">
       <div id="rows"></div><p class="row noprint" id="more"></p>
-      <p class="noprint"><button class="btn ghost" type="button" id="pr">${t('print')}</button></p></div></div>`;
-    if (stay) { stay.querySelector('.lead').textContent = t('sky.' + tab); el.querySelector('#body').innerHTML = body; }
-    else { el.innerHTML = `${sky(t('nav.data'), t('sky.' + tab))}<div id="body">${body}</div>`; const h = el.querySelector('.sky'); h.classList.add('sky-data'); h.dataset.l = lang; }
-    const pick = (p) => { filter.value = p.name; draw(); el.querySelector('#list').scrollIntoView({ block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' }); };
-    if (stay && this.land) this.land.then((s) => s.set(skyPoints(tab, L[tab]), pick));
-    else this.land = skyline(el.querySelector('#ridges'), { points: skyPoints(tab, L[tab]), peaks: PEAKS, label: peakLabel, onPick: pick });
-    el.querySelector('#glance').onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b) return; location.hash = '#/data/' + b.dataset.k; if (phone()) this.jump = true; };
-    if (this.jump) { this.jump = false; el.querySelector('#list').scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth' }); }
-    el.querySelector(`#glance [data-k="${tab}"]`).tabIndex = 0;
-    if (stay && document.activeElement === document.body) el.querySelector(`#glance [data-k="${tab}"]`).focus({ preventScroll: true });
+      <p class="noprint"><button class="btn ghost" type="button" id="pr">${t('print')}</button></p></div>`;
+    if (back) el.querySelector(`#glance [data-k="${tab}"]`).focus({ preventScroll: true });
+    el.querySelector('#glance').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) location.hash = '#/data/' + b.dataset.k; };
+    el.querySelector('#glance').onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], b = [...el.querySelectorAll('#glance [data-k]')], i = b.indexOf(e.target); if (d && i >= 0) b[(i + d + b.length) % b.length].click(); };
+    el.querySelector('#rows').onclick = (e) => { const b = e.target.closest('[data-ll]'); if (!b) return; const ll = b.dataset.ll.split(',').map(Number); map.setMarker(ll, LAYER_COLOR[tab]); map.flyTo(...ll, 150); mapIntoView(); };
     el.querySelector('#pr').onclick = () => doPrint();
     let all = { rivers: L.rivers, rain: L.rain, quakes: L.quakes, incidents: L.incidents }[tab].slice();
     const box = el.querySelector('#rows'), filter = el.querySelector('.filter');
@@ -394,8 +396,7 @@ const dataView = {
     filter.oninput = draw; draw();
     // newer readings arrived: update the text and the list, but leave open basins and the filter as they are
     this.refresh = () => {
-      el.querySelector('#glance').innerHTML = glance(tab); el.querySelector('.feedline').innerHTML = feedline(tab);
-      this.land?.then((s) => s.set(skyPoints(tab, L[tab]), pick));
+      el.querySelector('#glance').innerHTML = glance(tab);
       if (tab !== 'rivers' && tab !== 'rain') return;
       const open = [...box.querySelectorAll('details[open]')].map((d) => d.dataset.g);
       all = L[tab].slice(); draw();
@@ -433,14 +434,20 @@ const dataView = {
       if (live()) btn();
     }
   },
+  onPick({ layer, item }) {
+    const el = document.getElementById('sel'); if (!el || !CARD[layer]) return;
+    map.setMarker(item.ll, LAYER_COLOR[layer]); el.innerHTML = `<div class="callout" style="--sel:${LAYER_COLOR[layer]}">${CARD[layer](item)}</div>`;
+    if (!phone()) el.scrollIntoView({ block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' });
+  },
+  leave() { map.hideMarker(); },
 };
 
 // ---------- GLOF ----------
 let G = null; // scenario state
 const glofView = {
-  hideLayers: true, layers: ['lakes', 'network'],
+  quiet: true, layers: ['lakes', 'network'],
   async enter(el, live) {
-    showChips(false, this.layers); map.clearShaking();
+    showLayers(this.layers); map.clearShaking();
     await lakesReady; if (!live()) return;
     const first = LAKES.find((l) => l.en === 'Tsho Rolpa');
     // a shared link: #/glof/<lake id>/<from>-<to> opens that lake and runs it
@@ -453,8 +460,8 @@ const glofView = {
       <div class="noprint">
         <div class="row"><label class="f">${t('glof.lake')}<select id="lake">${lakeOptions()}</select></label></div>
         <p class="note">${t('glof.tap')} <span id="hint" class="hint"></span></p>
-        <p class="field-label" style="margin:16px 0 0"><label for="v0">${t('glof.volume')}</label></p>
-        <div class="row" style="margin-top:2px"><label class="f">${t('glof.from')}<input id="v0" type="number" min="0.1" max="500" step="0.1" inputmode="decimal"></label>
+        <p class="field-label" style="margin:18px 0 0"><label for="v0">${t('glof.volume')}</label></p>
+        <div class="row" style="margin-top:4px"><label class="f">${t('glof.from')}<input id="v0" type="number" min="0.1" max="500" step="0.1" inputmode="decimal"></label>
         <label class="f">${t('glof.to')}<input id="v1" type="number" min="0.1" max="500" step="0.1" inputmode="decimal"></label></div>
         <p class="note" id="volnote"></p>
         <div class="row"><button class="btn wide" id="run" type="button">${t('glof.run')}</button></div>
@@ -561,13 +568,13 @@ const kmAt = (k) => along(G.res, (q) => q.arrivalH[k], G.t, (q) => q.km);
 function syncHudGlof() {
   const h = hudEl(); if (!h || h.hidden || !G?.res) return;
   const b = h.querySelector('.hud-play'), rows = G.rows || []; let hit = null;
-  b.textContent = G.playing ? t('glof.pause') : t('glof.play');
+  b.textContent = G.playing ? t('glof.pause') : t('glof.play'); b.classList.toggle('on', G.playing);
   for (const r of rows) if (r.p.t !== 's' && G.t > 0 && G.t >= r.q.arrivalH[0]) hit = r; // stations have English names only
   stripText(`${fmtH(G.t)} ${t('cut.after')}`, hit ? tf('cut.reach', name(hit.p)) : '');
   const cv = h.querySelector('canvas'), said = fmtH(G.t); if (cv.getAttribute('aria-valuetext') !== said) { cv.setAttribute('aria-valuenow', Math.round(G.t)); cv.setAttribute('aria-valuetext', said); }
   strip?.draw({ early: G.t > 0 ? kmAt(0) : 0, late: G.t > 0 ? kmAt(1) : 0, clock: G.playing ? G.clock : null });
   const trs = document.querySelectorAll('#out tbody tr');
-  trs.forEach((tr, i) => { const r = rows[i]; tr.classList.toggle('hit', !!r && G.t > 0 && G.t >= r.q.arrivalH[0] && G.t <= r.q.arrivalH[1]); });
+  trs.forEach((tr, i) => { const r = rows[i]; const on = !!r && G.t > 0 && G.t >= r.q.arrivalH[0]; tr.classList.toggle('hit', on); tr.classList.toggle('past', on && !!rows[i + 1] && G.t >= rows[i + 1].q.arrivalH[0]); });
 }
 const syncTime = syncHudGlof, syncPlay = syncHudGlof;
 function showResult(el) {
@@ -585,7 +592,7 @@ function showResult(el) {
     <h2>${t('glof.result')}</h2>
     <p class="fronts noprint"><span style="--c:${SCENARIO.ink}">${lang === 'ne' ? 'छिटो आइपुग्ने अग्रभाग' : 'Earliest front'}</span><span style="--c:${SCENARIO.late};--o:${SCENARIO.ink}">${lang === 'ne' ? 'ढिलो आइपुग्ने अग्रभाग' : 'Latest front'}</span></p>
     <table class="arrive"><thead><tr><th>${t('glof.place')}</th><th>${t('glof.arrival')}</th><th>${t('glof.peak')}</th><th>${t('glof.depth')}</th></tr></thead>
-    <tbody>${rows.map(({ p, q }, i) => `<tr><td><span class="rn print-only">${num(i + 1)}</span>${esc(name(p))}${q.z < js.PLAINS_M ? ' *' : ''}<small>${num(q.km)} ${t('km')}</small></td><td>${fmtH(q.arrivalH[0])} – ${fmtH(q.arrivalH[1])}</td><td class="n">${num(Math.round(q.peak[0] / 10) * 10)} – ${num(Math.round(q.peak[1] / 10) * 10)}</td><td class="n">${num(q.depth[0], 1)} – ${num(q.depth[1], 1)}</td></tr>`).join('')}</tbody></table>
+    <tbody>${rows.map(({ p, q }, i) => `<tr><td><span class="rn print-only">${num(i + 1)}</span>${esc(name(p))}${q.z < js.PLAINS_M ? ' *' : ''}<small>${num(q.km)} ${t('km')}</small></td><td><span class="first">${fmtH(q.arrivalH[0])}</span> <small>– ${fmtH(q.arrivalH[1])}</small></td><td class="n">${num(Math.round(q.peak[0] / 10) * 10)} <small>– ${num(Math.round(q.peak[1] / 10) * 10)}</small></td><td class="n">${num(q.depth[0], 1)} <small>– ${num(q.depth[1], 1)}</small></td></tr>`).join('')}</tbody></table>
     <p class="note">${t('glof.ends')}</p>
     <h3>${t('assumptions')}</h3>
     <ul class="note"><li>${A.peakLow}; ${A.peakHigh}</li><li>Manning n ${A.manningN.join('–')}; width = (${A.widthCoef.join('–')})·√Q; peak decay length ${A.attenuationKm.join('–')} km; flood front ≤ ${A.maxCelerity} m/s</li>
@@ -600,9 +607,9 @@ function showResult(el) {
 // ---------- EARTHQUAKE ----------
 let Q = null;
 const quakeView = {
-  hideLayers: true,
+  quiet: true, layers: [],
   async enter(el, live) {
-    showChips(false, []); map.clearPath();
+    showLayers(this.layers); map.clearPath();
     const BARPAK = { en: '2015 Gorkha epicentre (Barpak)', ne: '२०७२ गोरखा भूकम्पको केन्द्र (बारपाक)' };
     // a shared link: #/quake/<lat>,<lon>/<M>/<strike>
     const [qll, qm, qs] = hashParts(), [lat, lon] = (qll || '').split(',').map(Number);
@@ -613,8 +620,8 @@ const quakeView = {
     Q ??= { M: 7.8, strike: 290, ll: [84.731, 28.231], label: BARPAK, r: 0, animating: false };
     el.innerHTML = `<h1>${t('quake.h')}</h1><p class="lead">${t('quake.lead')}</p>
       <div class="noprint">
-        <dl class="callout scenario" style="--sel:${SCENARIO.ink};animation:none"><dt>${t('quake.epi')}</dt><dd id="epi"></dd></dl><p class="note">${t('quake.tap')}</p>
-        <label for="M" class="field-label">${t('quake.mag')} <output id="mo"></output></label><input id="M" type="range" min="5" max="8.6" step="0.1">
+        <dl class="epi"><dt>${t('quake.epi')}</dt><dd id="epi"></dd></dl><p class="note">${t('quake.tap')}</p>
+        <label for="M" class="field-label mag">${t('quake.mag')} <output id="mo"></output></label><input id="M" type="range" min="5" max="8.6" step="0.1">
         <div class="row"><label class="f">${t('quake.strike')}<input id="S" type="number" min="0" max="359" step="5" inputmode="numeric"></label>
         <button class="btn" id="go" type="button">${t('quake.replay')}</button></div>
       </div>
@@ -712,36 +719,37 @@ function sourceItem(s) {
     ${down ? `<p class="meta">${tf('src.nemrcDown', day(S.nemrc_site.checked_at))}</p>` : ''}
     ${s.notice ? `<details><summary>${esc(name(s.terms))}</summary><p class="meta" lang="en">${esc(s.notice)} ${ext(s.termsUrl, 'PDF')}</p></details>` : ''}</li>`;
 }
+// pages of text: the map stays beside them, with the rivers only
+const plainMap = () => { showLayers(['network']); map.clearPath(); map.clearShaking(); map.hideMarker(); };
 const sourcesView = {
-  full: true,
+  layers: ['network'],
   async enter(el, live) {
-    el.innerHTML = sky(t('src.h'), t('loading'), true);
+    plainMap(); el.innerHTML = `<h1>${t('src.h')}</h1><p class="lead">${t('loading')}</p>`;
     const [{ SOURCES }] = await Promise.all([import('./sources.js'), dataReady]); if (!live()) return;
     const S = state.latest.sources;
-    el.innerHTML = `${sky(t('src.h'), t('src.lead'), true)}<div class="sheet">
+    el.innerHTML = `<h1>${t('src.h')}</h1><p class="lead">${t('src.lead')}</p>
       ${SOURCES.map((g) => `<section class="src"><h2>${t('src.' + g.id)}</h2><ul>${g.items.map(sourceItem).join('')}</ul></section>`).join('')}
       <section class="src"><h2>${t('src.checks')}</h2><div><p class="note">${t('src.checksNote')}</p>
       <table><thead><tr><th>${t('src.dataset')}</th><th>${t('src.fixed')}</th><th>${t('src.dropped')}</th></tr></thead><tbody>
       ${['rivers', 'rain', 'quakes', 'incidents'].map((k) => `<tr><td>${t('feeds.' + k)}</td><td class="n">${num(S[k]?.qc?.swapped || 0)}</td><td class="n">${num(S[k]?.qc?.rejected || 0)}</td></tr>`).join('')}</tbody></table>
-      </div></section><section class="src"><h2>${t('src.wrong')}</h2><p>${ext(REPO + '/issues/new/choose', t('src.report'))}</p></section></div>`;
-    skyline(el.querySelector('#ridges'), { peaks: PEAKS, label: peakLabel });
+      </div></section><section class="src"><h2>${t('src.wrong')}</h2><p>${ext(REPO + '/issues/new/choose', t('src.report'))}</p></section>`;
   },
 };
 
 // ---------- ABOUT ----------
 const aboutView = {
-  full: true,
+  layers: ['network'],
   async enter(el) {
+    plainMap();
     const ne = lang === 'ne';
-    el.innerHTML = `${sky(t('about'), '', true)}<div class="sheet"><p class="opening">${ne ? 'यो नि:शुल्क, खुला स्रोतको साइटले नेपालको नदीको सतह, वर्षा, भूकम्प र बाढीको आधिकारिक तथ्यांक एउटै नक्सामा देखाउँछ, र हिमताल फुटे वा ठूलो भूकम्प गए के हुन सक्छ भनी हेर्न दिन्छ।' : 'This free, open-source site puts Nepal’s official river, rain, earthquake and flood records on one map, and lets you see what could happen if a glacial lake burst or a big earthquake hit.'}</p>
+    el.innerHTML = `<h1>${t('about')}</h1><p class="opening">${ne ? 'यो नि:शुल्क, खुला स्रोतको साइटले नेपालको नदीको सतह, वर्षा, भूकम्प र बाढीको आधिकारिक तथ्यांक एउटै नक्सामा देखाउँछ, र हिमताल फुटे वा ठूलो भूकम्प गए के हुन सक्छ भनी हेर्न दिन्छ।' : 'This free, open-source site puts Nepal’s official river, rain, earthquake and flood records on one map, and lets you see what could happen if a glacial lake burst or a big earthquake hit.'}</p>
     <section class="src"><h2>${t('nav.glof')}</h2><div class="prose">
     <p>${ne ? 'नदीको बहाव दिशा (~५०० मि. को ग्रिड) पछ्याएर पानी बग्ने बाटो पत्ता लगाइन्छ। दुई प्रकाशित सूत्रले उच्चतम बहावको न्यूनतम र अधिकतम मान दिन्छन्। म्यानिङ समीकरणले हरेक अनिश्चित मानको छिटो र ढिलो छेउमा आइपुग्ने समय निकाल्छ।' : 'The water follows mapped river directions on a ~500 m grid. Two published formulas give the lowest and highest peak flow. Travel time uses a kinematic wave with Manning’s equation, run at the fast and slow ends of every uncertain input.'}</p>
     <p>${ne ? 'Tsho Rolpa, Imja र Thulagi को आयतन सन् २००९ को सर्वेक्षणबाट लिइएको हो। अरू हिमतालको आयतन स्याटेलाइट तस्बिरमा नापिएको क्षेत्रफलबाट V = 0.104·A^1.42 सूत्रले निकालिन्छ र त्यसको ०.७ देखि १.५ गुणासम्म देखाइन्छ। सर्वेक्षण गरिएका तालमा यो सूत्रले ०–२७% कम देखाउँछ।' : 'The volumes of Tsho Rolpa, Imja Tsho and Thulagi were surveyed in 2009. For the other lakes, volume is estimated from the water area in satellite images with V = 0.104·A^1.42, and shown as 0.7 to 1.5 times that estimate. On the surveyed lakes the formula comes out 0–27% low.'}</p>
     </div></section><section class="src"><h2>${t('nav.quake')}</h2><div class="prose">
     <p>${ne ? 'कम्पनको तीव्रता Atkinson र Wald (२००७) को समीकरणबाट, सिधा फल्टसम्मको दूरी प्रयोग गरेर निकालिन्छ। फल्टको लम्बाइ Wells र Coppersmith (१९९४) अनुसार हुन्छ। माटो र उपत्यकाको प्रभाव समावेश छैन।' : 'Shaking comes from the Atkinson & Wald (2007) intensity equation, using the distance to a straight fault whose length follows Wells & Coppersmith (1994). Soil and valley effects are not included.'}</p>
     <p class="note">${ne ? 'यी परिदृश्य सिकाइ र योजनाका लागि मात्र हुन्, पूर्वानुमान होइनन्।' : 'These are screening scenarios for learning and planning, not forecasts.'}</p>
-    </div></section><nav class="actions noprint"><a href="#/sources">${t('allSources')}${arrow}</a><a href="${REPO}" target="_blank" rel="noopener">${ne ? 'GitHub मा स्रोत कोड' : 'Source code on GitHub'}${arrow}</a></nav></div>`;
-    skyline(el.querySelector('#ridges'), { peaks: PEAKS, label: peakLabel });
+    </div></section><p class="actions noprint"><a href="#/sources">${t('allSources')}</a><a href="${REPO}" target="_blank" rel="noopener">${ne ? 'GitHub मा स्रोत कोड' : 'Source code on GitHub'}</a></p>`;
   },
 };
 

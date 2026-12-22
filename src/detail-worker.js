@@ -1,6 +1,6 @@
 import { fetchPNG } from './png.js';
 // Builds close-up terrain tiles off the main thread, so zooming never freezes:
-// fetch a Terrarium elevation tile, decode it, and compute mesh positions, normals, elevations and texture coords.
+// fetch a Terrarium elevation tile, decode it, and compute mesh positions, normals and texture coords.
 // Inputs mirror map3d.js (scene centre, km per degree, exaggeration, map box); outputs are transferred, not copied.
 const lonOf = (x, z) => (x / 2 ** z) * 360 - 180, latOf = (y, z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
 self.onmessage = async ({ data: { id, z, x, y, n, C, KX, KY, EXAG, BOX } }) => {
@@ -8,12 +8,12 @@ self.onmessage = async ({ data: { id, z, x, y, n, C, KX, KY, EXAG, BOX } }) => {
     // decoded in JavaScript: a canvas read-back can carry anti-fingerprinting noise (see png.js), i.e. spikes of ±256 m
     const { w, ch, data: px } = await fetchPNG(`https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${z}/${x}/${y}.png`);
     const h = (i, j) => { const k = (Math.min(w - 1, j) * w + Math.min(w - 1, i)) * ch; return Math.max(0, px[k] * 256 + px[k + 1] + px[k + 2] / 256 - 32768); };
-    const pos = new Float32Array(n * n * 3), el = new Float32Array(n * n), buv = new Float32Array(n * n * 2), nor = new Float32Array(n * n * 3);
+    const pos = new Float32Array(n * n * 3), buv = new Float32Array(n * n * 2), nor = new Float32Array(n * n * 3);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const fx = (i / (n - 1)) * 255, fy = (j / (n - 1)) * 255, i0 = Math.floor(fx), j0 = Math.floor(fy), a = fx - i0, c = fy - j0;
       const e = (h(i0, j0) * (1 - a) + h(i0 + 1, j0) * a) * (1 - c) + (h(i0, j0 + 1) * (1 - a) + h(i0 + 1, j0 + 1) * a) * c;
       const lon = lonOf(x + i / (n - 1), z), lat = latOf(y + j / (n - 1), z), k = j * n + i;
-      pos[3 * k] = (lon - C.lon) * KX; pos[3 * k + 1] = (e / 1000) * EXAG; pos[3 * k + 2] = (C.lat - lat) * KY; el[k] = e;
+      pos[3 * k] = (lon - C.lon) * KX; pos[3 * k + 1] = (e / 1000) * EXAG; pos[3 * k + 2] = (C.lat - lat) * KY;
       buv[2 * k] = (lon - BOX.w) / (BOX.e - BOX.w); buv[2 * k + 1] = (lat - BOX.s) / (BOX.n - BOX.s);
     }
     const q = (i, j) => 3 * (Math.max(0, Math.min(n - 1, j)) * n + Math.max(0, Math.min(n - 1, i)));
@@ -23,6 +23,6 @@ self.onmessage = async ({ data: { id, z, x, y, n, C, KX, KY, EXAG, BOX } }) => {
       let vx = by * az - bz * ay, vy = bz * ax - bx * az, vz = bx * ay - by * ax; const L = Math.hypot(vx, vy, vz) || 1, s = vy < 0 ? -1 : 1;
       const k = 3 * (j * n + i); nor[k] = (s * vx) / L; nor[k + 1] = (s * vy) / L; nor[k + 2] = (s * vz) / L;
     }
-    self.postMessage({ id, pos, el, buv, nor }, [pos.buffer, el.buffer, buv.buffer, nor.buffer]);
+    self.postMessage({ id, pos, buv, nor }, [pos.buffer, buv.buffer, nor.buffer]);
   } catch (e) { self.postMessage({ id, error: String(e.message || e) }); }
 };

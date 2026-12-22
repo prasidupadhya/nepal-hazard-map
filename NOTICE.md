@@ -28,6 +28,8 @@ District names follow the Constitution of Nepal, Schedule 4.
   Mapzen and hosted by the AWS Open Data programme. They combine SRTM, GMTED2010,
   ETOPO1 and other public sources. Attribution requirements are listed at
   <https://github.com/tilezen/joerd/blob/master/docs/attribution.md>.
+- **Colour of the land:** Blue Marble Next Generation, NASA Earth Observatory
+  (public domain), through NASA GIBS.
 - **River flow directions:** HydroSHEDS 15″ (Lehner, B., Verdin, K., Jarvis, A.
   (2008), *New global hydrography derived from spaceborne elevation data*,
   Eos 89(10): 93–94). Notice required by its
@@ -60,7 +62,10 @@ each paper are on the Sources page.
 
 ## Fonts
 
-- **Anek Latin** by Ek Type, SIL Open Font License 1.1 (`public/fonts/OFL.txt`).
+- **Mona Sans** by GitHub, SIL Open Font License 1.1. Cut down to the characters
+  used here and renamed “Hazard Sans”, because “Mona” is a reserved font name.
+- **Anek Devanagari** by Ek Type, SIL Open Font License 1.1.
+  Both licences: `public/fonts/OFL.txt`.
   The file in `public/fonts/` is a subset made by `scripts/subset-font.sh`.
 
 ## Software libraries

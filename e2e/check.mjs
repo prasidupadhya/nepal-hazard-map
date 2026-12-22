@@ -37,7 +37,7 @@ for (const lang of ['en', 'ne']) for (const width of [360, 1280]) {
 }
 // functional: search + GLOF + quake + print
 const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } }); const page = await ctx.newPage();
-await page.goto(BASE + '#/'); await page.waitForSelector('#panel .feeds', { timeout: 30000 });
+await page.goto(BASE + '#/'); await page.waitForSelector('#chips', { timeout: 30000 });
 if (part('map')) {
 await page.fill('#q', 'pokh'); const first = await page.textContent('#results li'); ok(/Pokhara/.test(first), `search "pokh" → ${first}`);
 await page.fill('#q', 'काठमाडौं'); const ne = await page.textContent('#results li'); ok(/Kathmandu/.test(ne), `Nepali search → ${ne}`);
@@ -62,7 +62,7 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
 // lake burst: 47 ICIMOD lakes; tapping bare ground does not create a lake; unknown volume asks for one
 if (part('lakes')) { const d = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await d.goto(BASE + '#/glof'); await d.waitForFunction(() => performance.getEntriesByName('map-ready').length); await d.waitForTimeout(2500);
   ok((await d.$$eval('#lake option', (o) => o.length)) === 47, '47 lakes to choose from');
-  const before = await d.$eval('#lake', (s) => s.value); await d.mouse.click(300, 450); await d.waitForTimeout(300);
+  const before = await d.$eval('#lake', (s) => s.value); await d.mouse.click(760, 640); await d.waitForTimeout(300);
   ok((await d.$eval('#lake', (s) => s.value)) === before && /lake circles/.test(await d.$eval('#hint', (h) => h.textContent)), 'a tap on bare ground keeps the lake and shows a hint');
   await d.selectOption('#lake', 'GL087945E27781N'); // unsurveyed lake: volume estimated from its satellite-measured area
   ok(+(await d.$eval('#v0', (i) => i.value)) > 0 && /satellite/.test(await d.$eval('#volnote', (n) => n.textContent)), 'an unsurveyed lake comes with a volume range from its measured area');
@@ -96,12 +96,11 @@ const ktm = q.find((r) => r.startsWith('Kathmandu')); ok(!!ktm, `Kathmandu row: 
 if (part('archive')) { await page.goto(BASE + '#/data/rivers'); await page.waitForSelector('details.group'); await page.evaluate(() => { window.print = () => (window.__printed = document.querySelectorAll('details.group:not([open])').length); }); await page.click('#pr'); await page.waitForFunction(() => window.__printed != null, null, { timeout: 30000 });
   const shut = await page.evaluate(() => window.__printed); await page.evaluate(() => dispatchEvent(new Event('afterprint')));
   ok(shut === 0 && (await page.$$('details.group[open]')).length === 0, `printing the data opens every basin, then closes them again (${shut} left closed)`); }
-// the skyline: every gauge stands on it, and another list keeps the same skyline
-if (part('archive')) { await page.goto(BASE + '#/data'); await page.waitForSelector('#ridges .pts circle', { timeout: 20000 });
-  const [marks, count] = await page.evaluate(() => [document.querySelectorAll('#ridges .pts circle').length, +document.querySelector('.tabs .count').textContent]);
-  ok(marks === count, `every river gauge stands on the skyline (${marks}/${count})`);
-  await page.evaluate(() => (document.querySelector('.sky').dataset.same = 1)); await page.click('#glance [data-k="rain"]'); await page.waitForFunction(() => /rain station/.test(document.querySelector('.sky .lead').textContent));
-  ok(await page.evaluate(() => !!document.querySelector('.sky').dataset.same && document.querySelectorAll('#ridges .pts circle').length > 200), 'opening the rain list keeps the skyline and puts the rain stations on it'); }
+// the data page: every list puts its own readings on the map, and a name in the list flies there
+if (part('archive')) { const d = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await d.goto(BASE + '#/data'); await d.waitForSelector('#glance [data-k="rain"]'); await d.click('#glance [data-k="rain"]');
+  await d.waitForFunction(() => /rain/.test(document.querySelector('.say').textContent) && document.querySelector('#tab-rain[aria-selected="true"]')); await d.waitForFunction(() => performance.getEntriesByName('map-ready').length); await d.waitForTimeout(2500);
+  const far = await d.textContent('#scalelabel'); await d.click('#rows .go'); await d.waitForTimeout(2500); const near = await d.textContent('#scalelabel');
+  ok(parseInt(near) < parseInt(far), `a station in the rain list flies the map to it (scale bar ${far} → ${near})`); await d.context().close(); }
 if (part('archive')) for (const tab of ['incidents', 'quakes']) {
   await page.goto(BASE + '#/data/' + tab); await page.waitForSelector('#rows li');
   while (await page.$('#more button')) { await page.click('#more button'); await page.waitForFunction(() => document.querySelector('#more button') || /No older/.test(document.querySelector('#more').textContent)); }
@@ -180,7 +179,7 @@ if (part('live')) { const p = await browser.newPage({ viewport: { width: 1280, h
   await p.route('**/data/latest.json', async (r) => { const j = await (await r.fetch()).json(); for (const k of ['rivers', 'rain']) { j.sources[k].newest = new Date(Date.now() - 20 * 36e5).toISOString(); for (const x of j[k]) x.at = j.sources[k].newest; } gauge = j.rivers.find((x) => x.danger); await r.fulfill({ json: j }); });
   bipad = (url) => (/river/.test(url) ? [{ station: gauge.id, title: gauge.name, basin: gauge.basin, point: { coordinates: gauge.ll }, waterLevel: gauge.danger + 1, warningLevel: gauge.warn, dangerLevel: gauge.danger, status: 'DANGER LEVEL', steady: 'RISING', waterLevelOn: at }] : []);
   await p.goto(BASE + '#/');
-  const shown = await p.waitForFunction(() => /read directly from BIPAD/.test(document.querySelector('#now')?.innerText || ''), null, { timeout: 20000 }).then(() => true, () => false);
+  const shown = await p.waitForFunction(() => /directly from BIPAD/.test(document.querySelector('#panel')?.innerText || ''), null, { timeout: 20000 }).then(() => true, () => false);
   const now = await p.$eval('#now', (e) => e.innerText);
   ok(shown && now.includes(gauge.name) && /Danger level/.test(now), `a gauge that rose since the daily copy appears as an alert (${gauge.name})`);
   await p.goto(BASE + '#/data'); await p.waitForSelector('#glance');

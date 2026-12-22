@@ -9,14 +9,18 @@
   browser reads newer readings straight from BIPAD.
 - **Earthquakes since August 2025:** NEMRC's feed stopped on 22 August 2025, so
   later ones come from the USGS, marked as such.
-- **New look built on the cross-section:** the data, sources and about pages open
-  on Nepal's real skyline, with every gauge, rain station and earthquake on it.
+- **New design:** the map fills the screen on every page, and everything else
+  floats on it: one panel, one row of navigation, and a tab bar on phones. New
+  typefaces for English and Nepali.
+- **New map:** satellite colour from NASA's Blue Marble with soft shadows baked
+  from the elevation model, Nepal lit and its neighbours dimmed, smooth rivers,
+  named peaks, and close-up terrain that matches the overview, without seams.
+- **The map and the lists work together:** the layer switches show the current
+  reading, and picking a row flies the map to that place.
 - **New scenario animations:** the camera follows the flood down the valley, and a
   section under the map shows the river bed, the places reached and the time (drag
   it to move through the flood). An earthquake shows how shaking fades with
   distance and which cities the wave has passed.
-- **Map:** named peaks, a one-degree survey grid, and close-up terrain that
-  matches the colours of the overview, without seams.
 - The map page opens with the answer: whether any river gauge is at warning level.
 - Fixed: gauge bars compared level with warning level as a ratio, so gauges that
   report height above sea level looked almost full. They now show the metres left.
@@ -26,6 +30,8 @@
   stayed on "Loading…" and could not be tried again.
 - Fixed: map dots and shaking colours did not match the key; "Link copied" was
   shown as a label for the date of the data copy; "1 gauges".
+- Fixed: "Flood reports" also holds earthquake damage reports, so it is now called
+  "Incident reports".
 - Fixed: accessibility of the search box, the data-age list and table headers.
 
 ## 1.0.0 (2026-11-23)

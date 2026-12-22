@@ -17,6 +17,8 @@ export const SOURCES = [
   { id: 'map', items: [
     { name: { en: 'Terrain Tiles, by Mapzen on AWS Open Data', ne: 'Terrain Tiles (Mapzen, AWS Open Data)' }, url: 'https://registry.opendata.aws/terrain-tiles/',
       use: { en: 'The shape and height of the land.', ne: 'जमिनको आकार र उचाइ।' }, terms: { en: 'SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1 from NOAA', ne: 'SRTM र GMTED2010: U.S. Geological Survey; ETOPO1: NOAA' }, termsUrl: 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md' },
+    { name: { en: 'Blue Marble Next Generation, NASA Earth Observatory', ne: 'Blue Marble Next Generation, NASA' }, url: 'https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/',
+      use: { en: 'The colour of the land, seen from space.', ne: 'अन्तरिक्षबाट देखिएको जमिनको रङ।' }, terms: PD, termsUrl: 'https://www.earthdata.nasa.gov/engage/open-data-services-software-policies/data-information-guidance' },
     { name: { en: 'HydroSHEDS version 1, World Wildlife Fund', ne: 'HydroSHEDS संस्करण १, World Wildlife Fund' }, url: 'https://www.hydrosheds.org/products/hydrosheds',
       use: { en: 'Which way every river flows. Lehner, Verdin & Jarvis (2008).', ne: 'हरेक नदी कतातिर बग्छ। Lehner, Verdin र Jarvis (२००८)।' }, terms: { en: 'Licence notice', ne: 'इजाजतपत्र सूचना' }, termsUrl: 'https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf',
       // wording required by the HydroSHEDS licence; keep it exactly as published
@@ -37,7 +39,8 @@ export const SOURCES = [
   ] },
   { id: 'tools', items: [
     { name: { en: 'three.js' }, url: 'https://threejs.org/', use: { en: 'Draws the 3D map.', ne: '३D नक्सा बनाउँछ।' }, terms: { en: 'MIT' } },
-    { name: { en: 'Anek, by Ek Type' }, url: 'https://github.com/EkType/Anek', use: { en: 'The typeface.', ne: 'अक्षर।' }, terms: { en: 'SIL Open Font License 1.1' } },
+    { name: { en: 'Mona Sans, by GitHub' }, url: 'https://github.com/github/mona-sans', use: { en: 'The English typeface, cut down to the letters used here and renamed Hazard Sans, as its licence asks.', ne: 'अङ्ग्रेजी अक्षर। यहाँ चाहिने अक्षर मात्र राखिएको छ, र इजाजतपत्रअनुसार नाम Hazard Sans राखिएको छ।' }, terms: { en: 'SIL Open Font License 1.1' } },
+    { name: { en: 'Anek Devanagari, by Ek Type' }, url: 'https://github.com/EkType/Anek', use: { en: 'The Nepali typeface.', ne: 'नेपाली अक्षर।' }, terms: { en: 'SIL Open Font License 1.1' } },
     { name: { en: 'Vite' }, url: 'https://vite.dev/', use: { en: 'Builds the site.', ne: 'साइट निर्माण गर्छ।' }, terms: { en: 'MIT' } },
   ] },
   { id: 'users', items: [

@@ -1,2 +1,2 @@
-// USGS ShakeMap intensity colours, index = MMI (0 unused)
-export const MMI_COLORS = ['#ffffff', '#ffffff', '#bfccff', '#a0e6ff', '#80ffff', '#7aff93', '#ffff00', '#ffc800', '#ff9100', '#ff0000', '#c80000'];
+// Shaking intensity colours, index = MMI (0 unused): the order and hues of the USGS ShakeMap scale, a little calmer so the land shows through
+export const MMI_COLORS = ['#ffffff', '#ffffff', '#c3cdf5', '#a9dcf2', '#86e0e6', '#86dd97', '#f3de55', '#f6b93b', '#f08430', '#de3b30', '#ad1a2c'];
