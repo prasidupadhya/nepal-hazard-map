@@ -28,14 +28,22 @@ District names follow the Constitution of Nepal, Schedule 4.
   Mapzen and hosted by the AWS Open Data programme. They combine SRTM, GMTED2010,
   ETOPO1 and other public sources. Attribution requirements are listed at
   <https://github.com/tilezen/joerd/blob/master/docs/attribution.md>.
+- **Colour of the land:** the Sentinel-2 yearly picture of 2021 from ESA WorldCover
+  (CC BY 4.0), toned and combined with our own shading. © ESA WorldCover project /
+  Contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover
+  consortium. <https://esa-worldcover.org/en>
 - **River flow directions:** HydroSHEDS 15″ (Lehner, B., Verdin, K., Jarvis, A.
   (2008), *New global hydrography derived from spaceborne elevation data*,
   Eos 89(10): 93–94). Notice required by its
   [licence](https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf):
 
   > Nepal Hazard Map incorporates data from the HydroSHEDS version 1 database which is © World Wildlife Fund, Inc. (2006-2022) and has been used herein under license. WWF has not evaluated the data as altered and incorporated within Nepal Hazard Map, and therefore gives no warranty regarding its accuracy, completeness, currency or suitability for any particular purpose. Portions of the HydroSHEDS v1 database incorporate data which are the intellectual property rights of © USGS (2006-2008), NASA (2000-2005), ESRI (1992-1998), CIAT (2004-2006), UNEP-WCMC (1993), WWF (2004), Commonwealth of Australia (2007), and Her Royal Majesty and the British Crown and are used under license. The HydroSHEDS v1 database and more information are available at https://www.hydrosheds.org.
-- **Country outline:** Natural Earth (public domain), through the `world-atlas`
-  npm package.
+- **Country outline:** Survey Department, Government of Nepal, through
+  [Open Data Nepal](https://opendatanepal.com/dataset/new-political-and-administrative-boundaries-shapefile-of-nepal)
+  (CC BY-SA 4.0). The local units were joined, moved to WGS 84 and simplified, so
+  `scripts/data/nepal-outline-2020.json` and `public/terrain/border.json` are also
+  CC BY-SA 4.0. It is Nepal's official map of 2020, with Limpiyadhura, Kalapani and
+  Lipulekh.
 
 ## Glacial lakes (`scripts/data/`, `src/lakes.js`)
 
@@ -60,13 +68,16 @@ each paper are on the Sources page.
 
 ## Fonts
 
-- **Anek Latin** by Ek Type, SIL Open Font License 1.1 (`public/fonts/OFL.txt`).
+- **Mona Sans** by GitHub, SIL Open Font License 1.1. Cut down to the characters
+  used here and renamed “Hazard Sans”, because “Mona” is a reserved font name.
+- **Anek Devanagari** by Ek Type, SIL Open Font License 1.1.
+  Both licences: `public/fonts/OFL.txt`.
   The file in `public/fonts/` is a subset made by `scripts/subset-font.sh`.
 
 ## Software libraries
 
 Installed from npm and crates.io under their own licences. The main ones are
 three.js (MIT), Vite (MIT), Vitest (MIT), sharp (Apache-2.0), geotiff (MIT),
-proj4 (MIT), pngjs (MIT), topojson-client (ISC), world-atlas (ISC) and the Rust
+proj4 (MIT), pngjs (MIT) and the Rust
 crate libm (MIT). See `package-lock.json` and `wasm/Cargo.lock` for
 the full list.

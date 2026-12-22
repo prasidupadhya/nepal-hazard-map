@@ -10,7 +10,7 @@ export const ASSUMPTIONS = {
   },
   quake: {
     model: 'Atkinson & Wald (2007) intensity equation, California coefficients',
-    rupture: 'Wells & Coppersmith (1994) surface rupture length, all slip types; centred on the epicentre along strike',
+    rupture: 'Wells & Coppersmith (1994) surface rupture length, all slip types, centred on the epicentre',
     spread: 1,
   },
 };

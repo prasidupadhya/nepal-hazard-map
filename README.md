@@ -7,7 +7,7 @@
 **[nepal-hazard-map.vercel.app](https://nepal-hazard-map.vercel.app)** · English and नेपाली
 
 A free website that shows today's official river levels, rainfall, earthquakes
-and flood reports for Nepal on a 3D relief map, and lets anyone try "what if"
+and incident reports for Nepal on a 3D map, and lets anyone try "what if"
 scenarios for glacial lake outburst floods and earthquakes. It is fast on cheap
 phones, works in both languages, and prints a clean report.
 
@@ -16,7 +16,7 @@ phones, works in both languages, and prints a clean report.
 > Nepal Government and local authorities. In an emergency call Police 100,
 > Fire 101 or Ambulance 102.
 
-![The 3D map with rivers, peaks and place names, and how the river gauges are doing today](docs/img/map.jpg)
+![Nepal in full colour on a dark map, with its rivers, and a panel showing the latest readings](docs/img/map.jpg)
 
 ## What it does
 
@@ -24,18 +24,19 @@ phones, works in both languages, and prints a clean report.
   morning. If the copy is over an hour old, your browser then reads newer river
   levels and rain straight from BIPAD. Every dataset shows how old it is, and a
   failed copy keeps the previous one and says so.
-- **3D relief map** (three.js) of the whole country with rivers, place names,
+- **3D map** (three.js) of the whole country, in satellite colour with real
+  shadows from the elevation model: rivers, peaks, place names,
   search by district, local level, river station or lake, and sharp close-up
   terrain when you zoom in.
 - **Trace any river downstream** to the Nepal border: tap a river, a gauge or
   anywhere on the land. A section under the map shows how far it falls.
-- **Nepal's real skyline** on the data page, drawn from the elevation model, with
-  every river gauge, rain station and earthquake standing where it is.
+- **Every reading on the map:** pick a river gauge, rain station, earthquake or
+  report from a list and the map flies to it.
 - **What if a glacial lake bursts?** All 47 potentially dangerous glacial lakes
   that would flood Nepal (ICIMOD 2020), each with a volume range. The flood is
   routed down the river to the Nepal border with arrival times, peak flow and
-  water depth as ranges. The map follows the water down the valley, and the river
-  section under it is the timeline: drag it.
+  water depth as ranges. The map keeps the earliest and the latest water in view,
+  then shows the whole path. The river section under it is the timeline: drag it.
 - **What if a big earthquake hits?** Choose the epicentre, magnitude and fault
   direction; see the likely shaking band for all 77 districts, and how the
   shaking fades with distance from the fault.
@@ -55,7 +56,7 @@ phones, works in both languages, and prints a clean report.
 |---|---|
 | ![A flood path from Tsho Rolpa to the Nepal border](docs/img/glof.jpg) | ![Likely shaking from a magnitude 7.8 earthquake](docs/img/quake.jpg) |
 
-![Latest data: Nepal's skyline with every river gauge on it](docs/img/data.jpg)
+![Latest data: river gauges by basin, next to the map that shows them](docs/img/data.jpg)
 
 **On a phone, in both languages**
 
@@ -72,9 +73,11 @@ phones, works in both languages, and prints a clean report.
 | River levels, rainfall | DHM (dhm.gov.np) | BIPAD public API, copied daily, then read live |
 | Earthquakes | NEMRC (seismonepal.gov.np) | BIPAD public API, copied daily |
 | Earthquakes missing from NEMRC's feed, which stopped on 22 Aug 2025 | USGS (earthquake.usgs.gov) | USGS API, copied daily |
-| Flood and GLOF reports | BIPAD (bipadportal.gov.np) | copied daily, archived by month |
+| Flood, GLOF and earthquake damage reports | BIPAD (bipadportal.gov.np) | copied daily, archived by month |
 | Districts | Constitution of Nepal, Schedule 4 | `src/districts.js` |
-| Terrain | AWS Terrain Tiles (SRTM and others); Natural Earth outline | baked once by `scripts/bake-terrain.js`; the skyline by `scripts/bake-skyline.js` |
+| Terrain | AWS Terrain Tiles (SRTM and others) | baked once by `scripts/bake-terrain.js`; the light and shadow by `scripts/bake-relief.js` |
+| Outline of Nepal | Survey Department, official map of 2020 (Open Data Nepal) | `scripts/build-border.py`, then `scripts/bake-border.js` |
+| Land colour | ESA WorldCover, Sentinel-2 picture of 2021 | baked once by `scripts/bake-relief.js` |
 | River flow directions | HydroSHEDS 15″ (Lehner, Verdin & Jarvis 2008) | `scripts/bake-terrain.js`, `scripts/bake-rivers.js` |
 | Glacial lakes | ICIMOD (2020), Table 5.6 | `scripts/data/pdgl-icimod-2020.json` → `scripts/build-lakes.js` |
 | Lake volumes | ICIMOD (2011) surveys for 3 lakes; others from Sentinel-2 water area with Huggel et al. (2002) | `scripts/lake-areas.js` → `src/lakes.js` |

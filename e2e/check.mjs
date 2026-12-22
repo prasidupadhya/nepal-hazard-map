@@ -37,7 +37,7 @@ for (const lang of ['en', 'ne']) for (const width of [360, 1280]) {
 }
 // functional: search + GLOF + quake + print
 const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } }); const page = await ctx.newPage();
-await page.goto(BASE + '#/'); await page.waitForSelector('#panel .feeds', { timeout: 30000 });
+await page.goto(BASE + '#/'); await page.waitForSelector('#chips', { timeout: 30000 });
 if (part('map')) {
 await page.fill('#q', 'pokh'); const first = await page.textContent('#results li'); ok(/Pokhara/.test(first), `search "pokh" → ${first}`);
 await page.fill('#q', 'काठमाडौं'); const ne = await page.textContent('#results li'); ok(/Kathmandu/.test(ne), `Nepali search → ${ne}`);
@@ -50,11 +50,20 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
   if (lang === 'en') {
     const on = await d.$$eval('#chips [aria-pressed="true"]', (b) => b.map((x) => x.dataset.l));
     ok(on.length === 1 && on[0] === 'network', `only the river layer is on by default (${on})`);
-    await d.waitForTimeout(1500); let traced = false;
-    for (const [x, y] of [[520, 470], [600, 430], [450, 520], [700, 420], [380, 560], [640, 500]]) { await d.mouse.click(x, y); await d.waitForTimeout(800); if (await d.$('#sel .callout h3')) { traced = true; break; } }
-    await d.waitForTimeout(1500);
+    // the pointer is a hand over a river and nowhere else: sample the map, then click one spot of each kind
+    await d.waitForTimeout(2500); const width = () => d.$eval('#scalebar', (e) => e.style.width), full = await width(), before = await d.isVisible('#home');
+    await d.click('#zin'); await d.waitForTimeout(1200); const near = await width(), shown = await d.isVisible('#home');
+    if (shown) await d.click('#home'); await d.waitForTimeout(2000);
+    ok(!before && shown && near !== full && (await width()) === full && !(await d.isVisible('#home')), `"All of Nepal" shows once zoomed and returns to the same size (${full}, ${near}, ${await width()})`);
+    const spots = { pointer: [], '': [] };
+    for (let y = 300; y < 560; y += 13) for (let x = 520; x < 1180; x += 41) { await d.mouse.move(x, y); const c = await d.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('#gl canvas').style.cursor))))); spots[c]?.push([x, y]); }
+    ok(spots.pointer.length > 15 && spots[''].length > spots.pointer.length, `the map has river spots and empty land (${spots.pointer.length}, ${spots[''].length})`);
+    const some = (a, n) => a.filter((_, k) => k % Math.ceil(a.length / n) === 0); let opened = 0;
+    for (const [x, y] of some(spots[''], 12)) { await d.mouse.click(x, y); await d.waitForTimeout(80); if (await d.$('#sel .callout')) opened++; }
+    ok(!opened, `a click on empty land opens nothing (${opened} opened)`);
+    await d.mouse.click(...spots.pointer[spots.pointer.length >> 1]); const traced = await d.waitForSelector('#sel .callout h3', { timeout: 8000 }).then(() => true, () => false);
     const txt = traced ? await d.$eval('#sel', (e) => e.innerText) : '';
-    ok(traced && /Followed for/.test(txt) && /Dangerous glacial lakes upstream/.test(txt), 'tapping the map opens a downstream trace');
+    ok(traced && /Followed for/.test(txt) && /Dangerous glacial lakes upstream/.test(txt), 'a click on a river opens its downstream trace');
   }
   await d.close();
 }
@@ -62,7 +71,7 @@ for (const [lang, want] of [['en', 'Kathmandu'], ['ne', 'काठमाडौ']
 // lake burst: 47 ICIMOD lakes; tapping bare ground does not create a lake; unknown volume asks for one
 if (part('lakes')) { const d = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await d.goto(BASE + '#/glof'); await d.waitForFunction(() => performance.getEntriesByName('map-ready').length); await d.waitForTimeout(2500);
   ok((await d.$$eval('#lake option', (o) => o.length)) === 47, '47 lakes to choose from');
-  const before = await d.$eval('#lake', (s) => s.value); await d.mouse.click(300, 450); await d.waitForTimeout(300);
+  const before = await d.$eval('#lake', (s) => s.value); await d.mouse.click(760, 640); await d.waitForTimeout(300);
   ok((await d.$eval('#lake', (s) => s.value)) === before && /lake circles/.test(await d.$eval('#hint', (h) => h.textContent)), 'a tap on bare ground keeps the lake and shows a hint');
   await d.selectOption('#lake', 'GL087945E27781N'); // unsurveyed lake: volume estimated from its satellite-measured area
   ok(+(await d.$eval('#v0', (i) => i.value)) > 0 && /satellite/.test(await d.$eval('#volnote', (n) => n.textContent)), 'an unsurveyed lake comes with a volume range from its measured area');
@@ -85,7 +94,7 @@ const pv = await page.evaluate(() => { const d = (s) => { const e = document.que
   return { stage: d('#stage'), nav: d('#nav'), report: d('.report'), warn: d('.rp-warn'), warnText: document.querySelector('.rp-warn')?.textContent.includes('Not an official warning'), figs: document.querySelectorAll('.rp-figs > div').length, chart: d('.rp-chart'), map: !!img && img.naturalWidth >= 1800 }; });
 ok(pv.stage === 'none' && pv.nav === 'none' && pv.report === 'block' && pv.warn !== 'none' && pv.warnText && pv.figs === 4 && pv.chart !== 'none' && pv.map, `print report: no screen map/nav; warning, 4 key figures, chart and a drawn print map ${JSON.stringify(pv)}`);
 await page.pdf({ path: (SHOTS || '/tmp') + '/glof-print.pdf', format: 'A4' }); await page.emulateMedia({ media: 'screen' });
-await page.goto(BASE + '#/quake'); await page.waitForSelector('#out tbody tr', { timeout: 30000 });
+await page.goto(BASE + '#/quake'); await page.waitForSelector('body[data-view=quake] #out .shaking tbody tr', { timeout: 30000 });
 const q = await page.$$eval('#out tbody tr', (t) => t.map((r) => r.innerText));
 ok(q.length === 77, `quake table lists all 77 districts (${q.length})`);
 ok(q.every((r) => /[IVX]+\s*–\s*[IVX]+/.test(r)), 'every district shows a shaking band');
@@ -96,12 +105,11 @@ const ktm = q.find((r) => r.startsWith('Kathmandu')); ok(!!ktm, `Kathmandu row: 
 if (part('archive')) { await page.goto(BASE + '#/data/rivers'); await page.waitForSelector('details.group'); await page.evaluate(() => { window.print = () => (window.__printed = document.querySelectorAll('details.group:not([open])').length); }); await page.click('#pr'); await page.waitForFunction(() => window.__printed != null, null, { timeout: 30000 });
   const shut = await page.evaluate(() => window.__printed); await page.evaluate(() => dispatchEvent(new Event('afterprint')));
   ok(shut === 0 && (await page.$$('details.group[open]')).length === 0, `printing the data opens every basin, then closes them again (${shut} left closed)`); }
-// the skyline: every gauge stands on it, and another list keeps the same skyline
-if (part('archive')) { await page.goto(BASE + '#/data'); await page.waitForSelector('#ridges .pts circle', { timeout: 20000 });
-  const [marks, count] = await page.evaluate(() => [document.querySelectorAll('#ridges .pts circle').length, +document.querySelector('.tabs .count').textContent]);
-  ok(marks === count, `every river gauge stands on the skyline (${marks}/${count})`);
-  await page.evaluate(() => (document.querySelector('.sky').dataset.same = 1)); await page.click('#glance [data-k="rain"]'); await page.waitForFunction(() => /rain station/.test(document.querySelector('.sky .lead').textContent));
-  ok(await page.evaluate(() => !!document.querySelector('.sky').dataset.same && document.querySelectorAll('#ridges .pts circle').length > 200), 'opening the rain list keeps the skyline and puts the rain stations on it'); }
+// the data page: every list puts its own readings on the map, and a name in the list flies there
+if (part('archive')) { const d = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await d.goto(BASE + '#/data'); await d.waitForSelector('#glance [data-k="rain"]'); await d.click('#glance [data-k="rain"]');
+  await d.waitForFunction(() => /rain/.test(document.querySelector('.say').textContent) && document.querySelector('#tab-rain[aria-selected="true"]')); await d.waitForFunction(() => performance.getEntriesByName('map-ready').length); await d.waitForTimeout(2500);
+  const far = await d.textContent('#scalelabel'); await d.click('#rows .go'); await d.waitForTimeout(2500); const near = await d.textContent('#scalelabel');
+  ok(parseInt(near) < parseInt(far), `a station in the rain list flies the map to it (scale bar ${far} → ${near})`); await d.context().close(); }
 if (part('archive')) for (const tab of ['incidents', 'quakes']) {
   await page.goto(BASE + '#/data/' + tab); await page.waitForSelector('#rows li');
   while (await page.$('#more button')) { await page.click('#more button'); await page.waitForFunction(() => document.querySelector('#more button') || /No older/.test(document.querySelector('#more').textContent)); }
@@ -121,7 +129,7 @@ if (part('phone')) { const ctx = await browser.newContext({ viewport: { width: 3
   await p.tap('#nav a[data-v="map"]'); await p.waitForTimeout(2500);
   ok(await p.evaluate(() => scrollY === 0), 'switching tab from a scrolled page brings the map back into view');
   const box = await p.locator('#gl').boundingBox(); let txt = '';
-  for (const [fx, fy] of [[0.55, 0.45], [0.4, 0.6], [0.6, 0.35]]) { await p.touchscreen.tap(box.x + box.width * fx, box.y + box.height * fy); await p.waitForTimeout(1500); txt = await p.$eval('#sel', (e) => e.innerText).catch(() => ''); if (/Followed for/.test(txt)) break; }
+  for (let k = 0; k < 24 && !/Followed for/.test(txt); k++) { await p.touchscreen.tap(box.x + box.width * (0.3 + 0.05 * (k % 8)), box.y + box.height * (0.3 + 0.06 * Math.floor(k / 8))); await p.waitForTimeout(500); txt = await p.$eval('#sel', (e) => e.innerText).catch(() => ''); }
   const km = +((txt.replace(/\n+/g, ' ').match(/Followed for ([\d,]+) km/) || [])[1] || '0').replace(/,/g, '');
   ok(km > 5 && km < 900, `phone + canvas noise: a finger tap traces the river to the border (${km} km)`);
   ok(await p.$eval('#sel', (e) => e.getBoundingClientRect().top < innerHeight - 120), 'the trace details open in view, right under the map');
@@ -141,7 +149,7 @@ if (part('links')) { const ctx = await browser.newContext({ viewport: { width: 1
   await p.goto(BASE + '#/glof/GL086925E27898N/20-35'); await p.waitForSelector('#out tbody tr', { timeout: 30000 });
   const g = await p.evaluate(() => [document.getElementById('lake').value, document.getElementById('v0').value, document.getElementById('v1').value]);
   ok(g.join() === 'GL086925E27898N,20,35', `a lake-burst link opens that lake and volume and runs it (${g})`);
-  await p.goto(BASE + '#/quake/27.700,85.300/6.9/120'); await p.waitForSelector('#out tbody tr', { timeout: 30000 });
+  await p.goto(BASE + '#/quake/27.700,85.300/6.9/120'); await p.waitForSelector('body[data-view=quake] #out .shaking tbody tr', { timeout: 30000 });
   const q = await p.evaluate(() => [document.getElementById('mo').textContent, document.getElementById('S').value, location.hash]);
   ok(q[0] === '6.9' && q[1] === '120' && q[2] === '#/quake/27.700,85.300/6.9/120', `an earthquake link opens that epicentre, magnitude and direction (${q})`);
   await ctx.close(); }
@@ -180,7 +188,7 @@ if (part('live')) { const p = await browser.newPage({ viewport: { width: 1280, h
   await p.route('**/data/latest.json', async (r) => { const j = await (await r.fetch()).json(); for (const k of ['rivers', 'rain']) { j.sources[k].newest = new Date(Date.now() - 20 * 36e5).toISOString(); for (const x of j[k]) x.at = j.sources[k].newest; } gauge = j.rivers.find((x) => x.danger); await r.fulfill({ json: j }); });
   bipad = (url) => (/river/.test(url) ? [{ station: gauge.id, title: gauge.name, basin: gauge.basin, point: { coordinates: gauge.ll }, waterLevel: gauge.danger + 1, warningLevel: gauge.warn, dangerLevel: gauge.danger, status: 'DANGER LEVEL', steady: 'RISING', waterLevelOn: at }] : []);
   await p.goto(BASE + '#/');
-  const shown = await p.waitForFunction(() => /read directly from BIPAD/.test(document.querySelector('#now')?.innerText || ''), null, { timeout: 20000 }).then(() => true, () => false);
+  const shown = await p.waitForFunction(() => /directly from BIPAD/.test(document.querySelector('#panel')?.innerText || ''), null, { timeout: 20000 }).then(() => true, () => false);
   const now = await p.$eval('#now', (e) => e.innerText);
   ok(shown && now.includes(gauge.name) && /Danger level/.test(now), `a gauge that rose since the daily copy appears as an alert (${gauge.name})`);
   await p.goto(BASE + '#/data'); await p.waitForSelector('#glance');

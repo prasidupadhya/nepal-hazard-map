@@ -2,20 +2,21 @@ import { T, t, setLang, lang, name, num } from './i18n.js';
 import { map, mapModule } from './map.js';
 import { VIEWS, lakesReady } from './views.js';
 import { ROUTE, D8, cellLL } from './grid.js';
-import { PEAKS } from './skyline.js';
+import { PEAKS } from './peaks.js';
+import { ICON } from './icons.js';
 
-// The river network is the only layer on at first; the rest are a tap away in the map key.
+// The river network is the only layer on at first; the rest are a tap away in the panel.
 export const state = { latest: null, places: [], rivers: null, layers: { network: true, lakes: false, rivers: false, rain: false, quakes: false, incidents: false }, view: null };
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s) => document.querySelector(s);
 export const panel = $('#panel');
 
-// map inks: hazard levels use amber/red only; everything else is a quiet ink
-export const LAYER_COLOR = { network: '#0A6787', lakes: '#B8322A', rivers: '#2F7F9A', rain: '#5B5FA6', quakes: '#6B4E2E', incidents: '#3F4448' };
-// Scenario ink: only what a scenario or a trace draws uses these, so it never blends with the base map
-export const SCENARIO = { ink: '#FFD60A', late: '#1B2A32' };
-export const LAKE_RANK_COLOR = { I: '#B8322A', II: '#B97800', III: '#6B6556' };
-const riverColor = (r) => (r.status === 'DANGER LEVEL' ? '#B8322A' : r.status === 'WARNING LEVEL' ? '#B97800' : LAYER_COLOR.rivers);
-const sw = (k) => (k === 'network' ? `<span class="sw line"></span>` : `<span class="sw" style="background:${LAYER_COLOR[k]}"></span>`);
+// Colours on the map: hazard levels use amber/red only.
+export const LAYER_COLOR = { network: '#8fdcf7', rivers: '#4fc3ee', rain: '#a9b4ff', quakes: '#ffab91', lakes: '#ff7b6e', incidents: '#cfd8dc' };
+// Scenarios: gold for an earthquake, water blue for a flood or a trace (stronger than the rivers), so neither blends with the base map
+export const SCENARIO = { ink: '#FFD60A', water: '#3096FF', deep: '#051C3A' };
+export const LAKE_RANK_COLOR = { I: '#ff5f50', II: '#ffb84a', III: '#d9e2e3' };
+const riverColor = (r) => (r.status === 'DANGER LEVEL' ? '#ff5f50' : r.status === 'WARNING LEVEL' ? '#ffb84a' : LAYER_COLOR.rivers);
 
 // ---------- language ----------
 const saved = (() => { try { return localStorage.getItem('lang'); } catch { return null; } })();
@@ -27,39 +28,31 @@ function applyText() {
   $('#lang').textContent = lang === 'en' ? 'नेपाली' : 'English';
   $('#lang').setAttribute('aria-label', lang === 'en' ? 'नेपालीमा हेर्नुहोस्' : 'View in English');
   $('#q').placeholder = t('search'); $('#q').setAttribute('aria-label', t('search'));
-  $('#nav').innerHTML = Object.keys(T.en.nav).map((k) => `<a href="#/${k === 'map' ? '' : k}" data-v="${k}">${t('nav.' + k)}</a>`).join('');
-  markNav(); chips(); drawLabels();
+  $('#nav').innerHTML = Object.keys(T.en.nav).map((k) => `<a href="#/${k === 'map' ? '' : k}" data-v="${k}">${ICON[k]}<span>${t('nav.' + k)}</span></a>`).join('');
+  $('#home span').textContent = t('home');
+  for (const [id, k] of [['#northbtn', 'north'], ['#zin', 'zoomIn'], ['#zout', 'zoomOut']]) { $(id).setAttribute('aria-label', t(k)); $(id).title = t(k); }
+  markNav(); drawLabels();
 }
 $('#lang').onclick = () => { setLang(lang === 'en' ? 'ne' : 'en'); try { localStorage.setItem('lang', lang); } catch {} applyText(); route(); };
 
-// ---------- layer chips ----------
-function chips() {
-  $('#chips').setAttribute('aria-label', t('key'));
-  // on phones the key folds into one "Layers" button so it does not cover the small map
-  const on = Object.values(state.layers).filter(Boolean).length;
-  $('#chips').innerHTML = `<button type="button" class="key-toggle" aria-expanded="false">${t('key')} <span class="count">${num(on)}</span></button>`
-    + Object.keys(state.layers).map((k) => `<button type="button" data-l="${k}" aria-pressed="${state.layers[k]}">${sw(k)}${t('layers.' + k)}</button>`).join('');
-  $('#northbtn').setAttribute('aria-label', t('north')); $('#northbtn').title = t('north');
-}
-$('#chips').onclick = (e) => {
-  const tg = e.target.closest('.key-toggle');
-  if (tg) { const open = $('#chips').classList.toggle('open'); tg.setAttribute('aria-expanded', open); map.measureKey(); return; }
-  const b = e.target.closest('[data-l]'); if (!b) return;
+// ---------- layers ----------
+panel.addEventListener('click', (e) => {
+  const b = e.target.closest('#chips [data-l]'); if (!b) return;
   const k = b.dataset.l; state.layers[k] = !state.layers[k]; b.setAttribute('aria-pressed', state.layers[k]); map.showLayer(k, state.layers[k]);
-  $('#chips .key-toggle .count').textContent = num(Object.values(state.layers).filter(Boolean).length);
-};
-// The map key and the user's layer choices apply on the map view; scenario screens pass the layers they need.
-export function showChips(on, only) { $('#chips').hidden = !on; map.measureKey(); map.setNetworkMin(only ? 1000 : 0); for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : on && state.layers[k]); }
+});
+// The user's layer choices apply on the map page; every other page shows the layers it needs.
+export function showLayers(only) { map.setNetworkMin(only && state.view?.quiet ? 1000 : 0); for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : state.layers[k]); }
 
 // ---------- scale bar + north arrow ----------
 const NICE = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-function onView({ kmPerPx, azimuth }) {
+function onView({ kmPerPx, azimuth, away }) {
+  $('#home').classList.toggle('on', away);
   const km = NICE.filter((n) => n / kmPerPx <= 110).pop() || 1, label = `${num(km)} ${t('km')}`;
   $('#scalebar').style.width = (km / kmPerPx).toFixed(1) + 'px';
   if ($('#scalelabel').textContent !== label) $('#scalelabel').textContent = label;
   $('#northbtn svg').style.transform = `rotate(${azimuth.toFixed(3)}rad)`;
   // rivers smaller than 250 km²: fetched the first time someone zooms in close on the map view (not in scenarios)
-  if (kmPerPx < 0.35 && state.rivers && !state.rivers.small && !state.view?.layers) {
+  if (kmPerPx < 0.35 && state.rivers && !state.rivers.small && !state.view?.quiet && !map.flying()) {
     state.rivers.small = decodeRivers('terrain/rivers-small.json').then((j) => {
       const all = state.rivers.polys.concat(j.polys); state.rivers.polys = all;
       all.forEach((pl, i) => pl.cells.forEach((c) => state.rivers.cellReach.has(c) || state.rivers.cellReach.set(c, i)));
@@ -67,10 +60,9 @@ function onView({ kmPerPx, azimuth }) {
     });
   }
 }
-$('#northbtn').onclick = () => map.resetNorth();
+$('#home').onclick = () => { map.goHome(); $('#northbtn').focus({ preventScroll: true }); }; // the button goes away, so the keyboard needs a next stop
+$('#northbtn').onclick = () => map.resetNorth(); $('#zin').onclick = () => map.zoomBy(0.6); $('#zout').onclick = () => map.zoomBy(1.65);
 
-// header height drives the layout (the disclaimer wraps differently per language)
-new ResizeObserver(([e]) => document.documentElement.style.setProperty('--hdr', e.target.offsetHeight + 'px')).observe($('.top'));
 
 // ---------- search ----------
 const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
@@ -103,23 +95,41 @@ $('#results').addEventListener('click', (e) => { const li = e.target.closest('[d
 document.addEventListener('click', (e) => { if (!e.target.closest('.search')) closeHits(); });
 function choose(p) {
   closeHits(); $('#q').value = name(p); $('#q').blur();
-  map.flyTo(...p.ll, p.t === 'd' ? 220 : 130); map.setMarker(p.ll, '#0A6787');
+  map.flyTo(...p.ll, p.t === 'd' ? 220 : 130); map.setMarker(p.ll);
   state.view?.onPlace?.(p);
 }
 
 // ---------- router ----------
 function markNav() {
   const v = location.hash.split('/')[1] || 'map';
-  document.querySelectorAll('#nav a').forEach((a) => (a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  document.querySelectorAll('#nav a').forEach((a) => {
+    if (a.dataset.v !== v) return a.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page'); // the white pill slides to it
+    $('#nav').style.setProperty('--x', a.offsetLeft + 'px'); $('#nav').style.setProperty('--w', a.offsetWidth + 'px');
+  });
 }
+addEventListener('resize', markNav); document.fonts?.ready.then(markNav);
 let gen = 0;
-export async function route() {
+export async function route(reset = false) {
   const key = location.hash.split('/')[1] || 'map', v = VIEWS[key] || VIEWS.map, my = ++gen;
   markNav();
-  state.view?.leave?.();
+  const was = state.view, moves = was && was !== v && !REDUCED;
+  if (moves) { // the old page steps out, then the new one comes in while the panel and the map glide to their new places
+    panel.classList.remove('in'); panel.classList.add('out'); await new Promise((r) => setTimeout(r, 130)); if (my !== gen) return;
+  }
+  was?.leave?.();
+  const from = panel.getBoundingClientRect().top;
   state.view = v;
-  document.body.classList.toggle('full', !!v.full);
-  if (!v.full) requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  document.body.dataset.view = VIEWS[key] ? key : 'map';
+  if (reset && !(was === v && v === VIEWS.data)) { panel.scrollTop = 0; scrollTo(0, 0); } // a new page starts at the top; another list on the data page keeps its place
+  map.relayout(); // the panel's width decides where the map is centred
+  panel.classList.remove('out');
+  if (moves) {
+    panel.classList.add('in'); clearTimeout(route.done); route.done = setTimeout(() => panel.classList.remove('in'), 700);
+    const by = from - panel.getBoundingClientRect().top;
+    if (by && matchMedia('(max-width: 860px)').matches) panel.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.65, 0, .35, 1)' });
+  }
+  if (was?.quiet && !v.quiet) map.overview();
   try { await v.enter(panel, () => my === gen); }
   catch (err) {
     // the data could not be loaded (first visit with a bad connection): say so and offer a retry
@@ -131,8 +141,7 @@ export async function route() {
   }
   if (my === gen) performance.mark('view:' + key);
 }
-// a new screen starts at the top: on phones the whole page scrolls, and the map must be in view again
-window.addEventListener('hashchange', () => { const was = state.view; route(); if (state.view === was && was.full) return; panel.scrollTop = 0; window.scrollTo(0, 0); }); // another list on the data page keeps its place
+window.addEventListener('hashchange', () => route(true));
 
 // ---------- place names on the map (current language) ----------
 export function drawLabels() {
@@ -140,21 +149,7 @@ export function drawLabels() {
   const rank = (p) => (p.t === 'm' ? [0, 0, 1, 3, 4][p.k] : 2); // metropolitan, sub-metropolitan, districts, municipalities, rural
   map.setLabels([
     ...state.places.filter((p) => p.t === 'm' || p.t === 'd').map((p) => ({ ll: p.ll, text: name(p), rank: rank(p), pri: p.t === 'm' && p.en === 'Kathmandu' ? 1 : 0 })),
-    ...PEAKS.map(([n, lon, lat, m], i) => ({ ll: [lon, lat], text: `${name(n)} ${num(m)} ${t('m')}`, rank: i ? 1 : 0, kind: 'peak' })),
-    ...map.gridLabels((d, side) => `${num(d)}°${t('side' + side)}`)]);
-}
-// Douglas–Peucker: drop points within tol (degrees) of the line between kept points
-function simplify(pts, tol) {
-  if (pts.length < 3) return pts;
-  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
-  const st = [[0, pts.length - 1]];
-  while (st.length) {
-    const [a, b] = st.pop(), [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
-    let m = -1, md = tol;
-    for (let k = a + 1; k < b; k++) { const d = Math.abs((pts[k][0] - ax) * dy - (pts[k][1] - ay) * dx) / L; if (d > md) { md = d; m = k; } }
-    if (m > 0) { keep[m] = 1; st.push([a, m], [m, b]); }
-  }
-  return pts.filter((_, k) => keep[k]);
+    ...PEAKS.map(([n, lon, lat, m], i) => ({ ll: [lon, lat], text: `${name(n)} ${num(m)} ${t('m')}`, rank: i ? 1 : 0, kind: 'peak' }))]);
 }
 // river network from public/terrain/rivers.json (start cell + D8 codes per reach)
 async function decodeRivers(url) {
@@ -162,16 +157,17 @@ async function decodeRivers(url) {
   j.polys = j.lines.map(([start, codes, km2]) => {
     let i = start % ROUTE.nx, jj = Math.floor(start / ROUTE.nx); const pts = [cellLL(ROUTE, i, jj)], cells = [start];
     for (const c of codes) { i += D8[c - 1][0]; jj += D8[c - 1][1]; pts.push(cellLL(ROUTE, i, jj)); cells.push(jj * ROUTE.nx + i); }
-    return { pts: simplify(pts, ROUTE.step * 0.6), cells, km2 }; // drawn simplified; cells keep full detail for tracing
+    return { pts: map.simplify(pts, ROUTE.step * 0.6), cells, km2 }; // drawn simplified; cells keep full detail for tracing
   });
   return j;
 }
+const shown = (k) => (state.view?.layers ? state.view.layers.includes(k) : state.layers[k]);
 export async function loadRivers() {
   const j = await decodeRivers('terrain/rivers.json'), polys = j.polys;
   const cellReach = new Map(); polys.forEach((pl, i) => pl.cells.forEach((c) => cellReach.has(c) || cellReach.set(c, i)));
   state.rivers = { polys, lakes: j.lakes, cellReach };
   map.setRiverNetwork(polys);
-  const only = state.view?.layers; map.showLayer('network', only ? only.includes('network') : state.layers.network && !state.view?.hideLayers);
+  map.showLayer('network', shown('network'));
 }
 
 // ---------- boot ----------
@@ -183,10 +179,9 @@ export function drawLayers() {
   map.setPoints('incidents', L.incidents.filter((i) => i.ll), () => LAYER_COLOR.incidents, () => 8);
   lakesReady.then((LAKES) => {
     map.setPoints('lakes', LAKES, (l) => LAKE_RANK_COLOR[l.rank], () => 12);
-    const only = state.view?.layers; map.showLayer('lakes', only ? only.includes('lakes') : state.layers.lakes && !state.view?.hideLayers);
+    map.showLayer('lakes', shown('lakes'));
   });
-  const only = state.view?.layers;
-  for (const k in state.layers) map.showLayer(k, only ? only.includes(k) : state.layers[k] && !state.view?.hideLayers);
+  for (const k in state.layers) map.showLayer(k, shown(k));
 }
 
 // The daily copy shows at once; if it is over an hour old, newer river and rain readings replace it when they arrive.
@@ -203,12 +198,12 @@ document.addEventListener('visibilitychange', () => goLive().catch(() => {}));
 applyText();
 const dataP = Promise.all([fetch('data/latest.json').then((r) => r.json()), fetch('data/places.json').then((r) => r.json())])
   .then(([l, p]) => { state.latest = l; state.places = p; });
-const mapP = mapModule.then((m) => { m.setOnView(onView); return m.init(document.getElementById('gl'), { onPick: (x) => state.view?.onPick?.(x), onFrame: (now) => state.view?.onFrame?.(now) }); });
+const mapP = mapModule.then((m) => { m.setOnView(onView); return m.init(document.getElementById('gl'), { onPick: (x) => state.view?.onPick?.(x), onFrame: (now) => state.view?.onFrame?.(now), followsRivers: () => !!state.view?.followsRivers }); });
 export const dataReady = dataP;
 // map-only follow-ups wait on this; with no 3D map they simply never run (nothing else waits on it)
 export const mapReady = mapP.catch(() => new Promise(() => {}));
 // rivers are decoded when the browser is idle, so they never compete with the first frames
-export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); map.measureKey(); (window.requestIdleCallback || setTimeout)(() => loadRivers(), { timeout: 1500 }); });
+export const ready = Promise.all([dataP, mapP]).then(() => { drawLayers(); drawLabels(); (window.requestIdleCallback || setTimeout)(() => loadRivers().then(map.warmUp), { timeout: 1500 }); });
 // no 3D map (no WebGL, or it failed to start): everything else still works, and the map area says why
 mapP.catch(() => { document.body.classList.add('nogl'); const n = document.createElement('p'); n.className = 'nogl-note'; n.dataset.t = 'noMap'; n.textContent = t('noMap'); $('#stage').append(n); });
 ready.catch(() => {});
