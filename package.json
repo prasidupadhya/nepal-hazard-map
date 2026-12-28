@@ -36,7 +36,7 @@
     "wasm": "cd wasm && cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/scenario.wasm ../public/wasm/"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@fontsource-variable/anek-devanagari": "^5.3.1",
