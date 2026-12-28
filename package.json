@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@fontsource-variable/anek-devanagari": "^5.3.1",
-    "@fontsource-variable/mona-sans": "^5.3.1",
+    "@fontsource-variable/mona-sans": "^6.0.0",
     "geotiff": "^3.0.5",
     "pngjs": "^7.0.0",
     "proj4": "^2.23.0",
